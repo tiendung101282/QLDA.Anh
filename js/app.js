@@ -15,6 +15,7 @@ import {
 import { GPSManager } from './gps.js';
 import { SketchPad } from './sketch.js';
 import { processCapturedFile, LiveCameraController } from './camera.js';
+import { createStampedPhotoFile } from './stamp.js';
 import { generateProjectPdf } from './pdf.js';
 
 const gps = new GPSManager();
@@ -522,22 +523,13 @@ function renderMediaGrid() {
   }
 }
 
-// ==================== SAVE CLEAN FILES TO IPHONE PHOTOS ====================
-async function shareCleanMediaItems(items) {
-  if (!items || items.length === 0) return;
-  const files = items.map((item, idx) => {
-    const ext = item.type === 'video' ? (item.mimeType?.includes('webm') ? 'webm' : 'mp4') : 'jpg';
-    const name = item.fileName || `hien-truong-${idx + 1}.${ext}`;
-    return new File([item.blob], name, { type: item.mimeType || (item.type === 'video' ? 'video/mp4' : 'image/jpeg') });
-  });
-
+// ==================== SAVE / SHARE CLEAN & STAMPED FILES ====================
+async function shareOrDownloadFiles(files, shareTitle, shareToast, fallbackToast) {
+  if (!files || files.length === 0) return false;
   if (navigator.canShare && navigator.canShare({ files })) {
     try {
-      await navigator.share({
-        files,
-        title: 'Lưu bản gốc vào Ảnh iPhone'
-      });
-      showToast('Đã mở bảng Lưu vào Ảnh iPhone');
+      await navigator.share({ files, title: shareTitle });
+      showToast(shareToast);
       return true;
     } catch (err) {
       if (err && err.name === 'AbortError') return false;
@@ -545,7 +537,6 @@ async function shareCleanMediaItems(items) {
     }
   }
 
-  // Fallback direct download (desktop or non-share browsers)
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     const url = URL.createObjectURL(f);
@@ -557,8 +548,42 @@ async function shareCleanMediaItems(items) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
-  showToast('Đã tải bản gốc sạch xuống thiết bị');
+  showToast(fallbackToast);
   return true;
+}
+
+async function shareCleanMediaItems(items) {
+  if (!items || items.length === 0) return;
+  const files = items.map((item, idx) => {
+    const ext = item.type === 'video' ? (item.mimeType?.includes('webm') ? 'webm' : 'mp4') : 'jpg';
+    const name = item.fileName || `hien-truong-${idx + 1}.${ext}`;
+    return new File([item.blob], name, { type: item.mimeType || (item.type === 'video' ? 'video/mp4' : 'image/jpeg') });
+  });
+  return shareOrDownloadFiles(
+    files,
+    'Lưu bản gốc vào Ảnh iPhone',
+    'Đã mở bảng Lưu vào Ảnh iPhone',
+    'Đã tải bản gốc sạch xuống thiết bị'
+  );
+}
+
+async function shareStampedPhotoItems(items) {
+  const images = (items || []).filter((m) => m.type === 'image');
+  if (images.length === 0) {
+    showToast('Chỉ hỗ trợ dán thông tin lên Ảnh (không áp dụng cho Video)');
+    return;
+  }
+  showToast('Đang đóng dấu thông tin lên ảnh...');
+  const files = [];
+  for (const item of images) {
+    files.push(await createStampedPhotoFile(item, state.currentProject));
+  }
+  return shareOrDownloadFiles(
+    files,
+    'Tải ảnh có dán sẵn thông tin',
+    'Đã mở bảng Lưu / Chia sẻ ảnh có thông tin',
+    'Đã tải ảnh có dán thông tin xuống thiết bị'
+  );
 }
 
 $('btn-batch-save-iphone').addEventListener('click', async () => {
@@ -568,6 +593,15 @@ $('btn-batch-save-iphone').addEventListener('click', async () => {
     return;
   }
   await shareCleanMediaItems(selected);
+});
+
+$('btn-batch-save-stamped').addEventListener('click', async () => {
+  const selected = state.currentMedia.filter((m) => state.selectedIds.has(m.id));
+  if (selected.length === 0) {
+    showToast('Hãy chọn ít nhất 1 ảnh');
+    return;
+  }
+  await shareStampedPhotoItems(selected);
 });
 
 $('btn-batch-delete').addEventListener('click', async () => {
@@ -867,17 +901,20 @@ function openMediaViewer(item) {
 
   const imgEl = $('viewer-img');
   const vidEl = $('viewer-video');
+  const stampedBtn = $('btn-viewer-save-stamped');
   if (item.type === 'video') {
     imgEl.classList.add('hidden');
     vidEl.classList.remove('hidden');
     vidEl.src = state.activeViewerUrl;
     $('viewer-type-badge').textContent = 'VIDEO HIỆN TRƯỜNG';
+    stampedBtn.classList.add('hidden');
   } else {
     vidEl.classList.add('hidden');
     vidEl.removeAttribute('src');
     imgEl.classList.remove('hidden');
     imgEl.src = state.activeViewerUrl;
     $('viewer-type-badge').textContent = 'ẢNH HIỆN TRƯỜNG';
+    stampedBtn.classList.remove('hidden');
   }
 
   $('viewer-proj').textContent = state.currentProject?.name || item.projectName || '—';
@@ -908,6 +945,11 @@ $('btn-viewer-save-note').addEventListener('click', async () => {
 $('btn-viewer-save-iphone').addEventListener('click', async () => {
   if (!state.activeViewerItem) return;
   await shareCleanMediaItems([state.activeViewerItem]);
+});
+
+$('btn-viewer-save-stamped').addEventListener('click', async () => {
+  if (!state.activeViewerItem) return;
+  await shareStampedPhotoItems([state.activeViewerItem]);
 });
 
 $('btn-viewer-delete').addEventListener('click', async () => {

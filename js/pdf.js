@@ -1,4 +1,5 @@
 import { GPSManager } from './gps.js';
+import { drawStyle3Overlay, formatDateOnly } from './stamp.js';
 
 const PAGE_W_PX = 1240; // A4 @ ~150 DPI
 const PAGE_H_PX = 1754;
@@ -230,6 +231,7 @@ function drawFitImage(ctx, img, boxX, boxY, boxW, boxH) {
   const dx = boxX + (boxW - drawW) / 2;
   const dy = boxY + (boxH - drawH) / 2;
   ctx.drawImage(img, dx, dy, drawW, drawH);
+  return { dx, dy, drawW, drawH };
 }
 
 function drawMetaRow(ctx, label, value, x, y, maxW) {
@@ -373,7 +375,7 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
     tick('Đang tạo trang bìa & sơ đồ...');
   }
 
-  // 2. Photo Pages
+  // 2. Photo Pages (with Style 3 metadata stamped directly at bottom edge of photo)
   if (photosPerPage === 2) {
     for (let i = 0; i < images.length; i += 2) {
       const { canvas, ctx } = makeCanvas();
@@ -381,110 +383,71 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
 
       for (let slot = 0; slot < pair.length; slot++) {
         const item = pair[slot];
-        const cardY = slot === 0 ? 52 : 864;
-        const cardH = 770;
-        drawRoundedRect(ctx, 56, cardY, PAGE_W_PX - 112, cardH, 16);
-        ctx.fillStyle = '#f8fafc';
-        ctx.fill();
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        const slotY = slot === 0 ? 48 : 856;
+        const slotH = 780;
 
-        // Image area
-        const imgBoxX = 76;
-        const imgBoxY = cardY + 20;
-        const imgBoxW = PAGE_W_PX - 152;
-        const imgBoxH = 510;
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(imgBoxX, imgBoxY, imgBoxW, imgBoxH);
+        // Small header label above photo
+        ctx.fillStyle = '#1d4ed8';
+        ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`ẢNH HIỆN TRƯỜNG #${i + slot + 1}`, 60, slotY + 24);
+
+        const imgBoxX = 60;
+        const imgBoxY = slotY + 38;
+        const imgBoxW = PAGE_W_PX - 120;
+        const imgBoxH = slotH - 44;
 
         try {
           const img = await loadMediaImage(item);
-          if (img) drawFitImage(ctx, img, imgBoxX, imgBoxY, imgBoxW, imgBoxH);
+          if (img) {
+            const rect = drawFitImage(ctx, img, imgBoxX, imgBoxY, imgBoxW, imgBoxH);
+            drawStyle3Overlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH);
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(rect.dx, rect.dy, rect.drawW, rect.drawH);
+          }
         } catch (err) {
           console.warn('Photo draw error:', err);
         }
 
-        // Metadata area below photo
-        let my = imgBoxY + imgBoxH + 34;
-        const maxW = PAGE_W_PX - 164;
-        const loc = item.location || project.location || 'Chưa cập nhật';
-        const coords = GPSManager.formatCoords(item.lat, item.lng, item.accuracy);
-
-        ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-        ctx.fillStyle = '#1d4ed8';
-        ctx.fillText(`ẢNH #${i + slot + 1}  —  ${project.name || ''}`, 78, my);
-        my += 32;
-
-        my = drawMetaRow(ctx, 'Địa điểm:', loc, 78, my, maxW);
-        my = drawMetaRow(ctx, 'Tọa độ:', coords, 78, my, maxW);
-        my = drawMetaRow(
-          ctx,
-          'Thời gian:',
-          `${formatDateTime(item.capturedAt)}${item.note ? `   |   Ghi chú: ${item.note}` : ''}`,
-          78,
-          my,
-          maxW
-        );
         tick(`Đang xử lý ảnh ${i + slot + 1}/${images.length}...`);
       }
       rawPages.push({ canvas, ctx });
     }
   } else {
-    // 1 Photo per page (large, high detail)
+    // 1 Photo per page (maximum clean photo area, zero dark padding bars)
     for (let i = 0; i < images.length; i++) {
       const item = images[i];
       const { canvas, ctx } = makeCanvas();
 
       // Header bar
       ctx.fillStyle = '#f1f5f9';
-      ctx.fillRect(0, 0, PAGE_W_PX, 84);
+      ctx.fillRect(0, 0, PAGE_W_PX, 78);
       ctx.fillStyle = '#1d4ed8';
       ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText(`ẢNH HIỆN TRƯỜNG #${i + 1}`, 60, 52);
+      ctx.fillText(`ẢNH HIỆN TRƯỜNG #${i + 1}`, 60, 48);
       ctx.fillStyle = '#475569';
       ctx.textAlign = 'right';
       ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText(formatDateTime(item.capturedAt), PAGE_W_PX - 60, 52);
+      ctx.fillText(formatDateOnly(item.capturedAt), PAGE_W_PX - 60, 48);
       ctx.textAlign = 'left';
 
-      // Photo frame
       const imgX = 60;
-      const imgY = 112;
+      const imgY = 104;
       const imgW = PAGE_W_PX - 120;
-      const imgH = 1160;
-      drawRoundedRect(ctx, imgX, imgY, imgW, imgH, 12);
-      ctx.fillStyle = '#0f172a';
-      ctx.fill();
+      const imgH = PAGE_H_PX - 196;
 
       try {
         const img = await loadMediaImage(item);
-        if (img) drawFitImage(ctx, img, imgX + 8, imgY + 8, imgW - 16, imgH - 16);
+        if (img) {
+          const rect = drawFitImage(ctx, img, imgX, imgY, imgW, imgH);
+          drawStyle3Overlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(rect.dx, rect.dy, rect.drawW, rect.drawH);
+        }
       } catch (err) {
         console.warn('Photo draw error:', err);
-      }
-
-      // Metadata card
-      const boxY = 1304;
-      const boxH = 340;
-      drawRoundedRect(ctx, 60, boxY, PAGE_W_PX - 120, boxH, 16);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fill();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      let my = boxY + 46;
-      const maxW = PAGE_W_PX - 176;
-      const loc = item.location || project.location || 'Chưa cập nhật';
-      const coords = GPSManager.formatCoords(item.lat, item.lng, item.accuracy);
-
-      my = drawMetaRow(ctx, 'Tên dự án:', project.name || '—', 88, my, maxW);
-      my = drawMetaRow(ctx, 'Địa điểm:', loc, 88, my, maxW);
-      my = drawMetaRow(ctx, 'Tọa độ GPS:', coords, 88, my, maxW);
-      my = drawMetaRow(ctx, 'Thời gian chụp:', formatDateTime(item.capturedAt), 88, my, maxW);
-      if (item.note) {
-        drawMetaRow(ctx, 'Ghi chú ảnh:', item.note, 88, my, maxW);
       }
 
       rawPages.push({ canvas, ctx });

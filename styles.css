@@ -1001,6 +1001,11 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   display: flex;
   gap: 8px;
 }
+.viewer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .viewer-note-row input {
   flex: 1;
   background: #1e293b;
