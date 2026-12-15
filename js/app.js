@@ -40,13 +40,15 @@ const state = {
   pdfSubsetIds: null,
   exportFormat: 'pdf',
   settings: {
-    autoSharePhoto: true,
+    autoSharePhoto: false,
     autoGeocode: true
   },
   camMode: 'photo', // photo | video
   isRecording: false,
   recStartAt: 0,
-  recTimerId: null
+  recTimerId: null,
+  camSessionCount: 0,
+  camLastItem: null
 };
 
 // DOM helpers
@@ -103,7 +105,11 @@ function closeModal(id) {
     state.activeViewerItem = null;
   }
   if (id === 'modal-live-cam') {
+    const capturedCount = state.camSessionCount;
     stopLiveCamera();
+    if (capturedCount > 0 && state.currentProject) {
+      switchProjectTab('media');
+    }
   }
 }
 
@@ -487,6 +493,7 @@ function renderMediaGrid() {
   $('count-all').textContent = all.length;
   $('count-img').textContent = imgCount;
   $('count-vid').textContent = vidCount;
+  $('cap-media-count').textContent = all.length;
 
   const filtered = all.filter((m) => {
     if (state.mediaFilter === 'all') return true;
@@ -636,6 +643,23 @@ $('btn-batch-save-stamped').addEventListener('click', async () => {
   await shareStampedPhotoItems(selected);
 });
 
+$('btn-select-all').addEventListener('click', () => {
+  const filtered = state.currentMedia.filter((m) =>
+    state.mediaFilter === 'all' ? true : m.type === state.mediaFilter
+  );
+  const allSelected = filtered.length > 0 && filtered.every((m) => state.selectedIds.has(m.id));
+  if (allSelected) {
+    filtered.forEach((m) => state.selectedIds.delete(m.id));
+  } else {
+    filtered.forEach((m) => state.selectedIds.add(m.id));
+  }
+  $('btn-select-all').textContent = allSelected ? 'Chọn tất cả' : 'Bỏ chọn tất cả';
+  updateSelectionCount();
+  renderMediaGrid();
+});
+
+$('btn-goto-media-tab').addEventListener('click', () => switchProjectTab('media'));
+
 $('btn-batch-delete').addEventListener('click', async () => {
   if (state.selectedIds.size === 0) return;
   if (!window.confirm(`Xóa ${state.selectedIds.size} mục đã chọn?`)) return;
@@ -683,31 +707,21 @@ async function resolveCaptureMetadata() {
   return { lat, lng, accuracy, location };
 }
 
-async function storeCapturedFiles(fileArray, promptSaveToPhotos = true) {
-  if (!state.currentProject || !fileArray || fileArray.length === 0) return;
-  showToast('Đang lưu ảnh/video & gắn tọa độ...');
-
+async function saveProcessedMedia(processed, noteText = '') {
   const meta = await resolveCaptureMetadata();
-  const noteText = ($('input-next-capture-note').value || '').trim();
-  const savedItems = [];
-
-  for (const f of fileArray) {
-    const processed = await processCapturedFile(f);
-    const item = {
-      id: uid('med'),
-      projectId: state.currentProject.id,
-      projectName: state.currentProject.name,
-      location: meta.location,
-      lat: meta.lat,
-      lng: meta.lng,
-      accuracy: meta.accuracy,
-      note: noteText,
-      capturedAt: Date.now(),
-      ...processed
-    };
-    await saveMedia(item);
-    savedItems.push(item);
-  }
+  const item = {
+    id: uid('med'),
+    projectId: state.currentProject.id,
+    projectName: state.currentProject.name,
+    location: meta.location,
+    lat: meta.lat,
+    lng: meta.lng,
+    accuracy: meta.accuracy,
+    note: noteText,
+    capturedAt: Date.now(),
+    ...processed
+  };
+  await saveMedia(item);
 
   // Update project's coords if it had none yet
   if (typeof state.currentProject.lat !== 'number' && typeof meta.lat === 'number') {
@@ -721,17 +735,34 @@ async function storeCapturedFiles(fileArray, promptSaveToPhotos = true) {
     syncProjectHeaderUI();
   }
 
-  $('input-next-capture-note').value = '';
   state.currentMedia = await getMediaByProject(state.currentProject.id);
   renderMediaGrid();
-  switchProjectTab('media');
+  return item;
+}
 
-  if (promptSaveToPhotos && state.settings.autoSharePhoto && savedItems.length > 0) {
-    // Attempt immediate iOS share; if gesture expired, open viewer for 1-tap Save
+async function storeCapturedFiles(fileArray, stayOnCapture = false) {
+  if (!state.currentProject || !fileArray || fileArray.length === 0) return;
+  showToast('Đang lưu ảnh/video & gắn tọa độ...');
+
+  const noteText = ($('input-next-capture-note').value || '').trim();
+  const savedItems = [];
+  for (const f of fileArray) {
+    const processed = await processCapturedFile(f);
+    savedItems.push(await saveProcessedMedia(processed, noteText));
+  }
+
+  $('input-next-capture-note').value = '';
+  if (!stayOnCapture) {
+    switchProjectTab('media');
+  }
+
+  if (stayOnCapture && state.settings.autoSharePhoto && savedItems.length > 0) {
     const ok = await tryShareOrOpenViewer(savedItems);
     if (!ok) {
-      showToast(`Đã lưu ${savedItems.length} mục vào dự án`);
+      showToast(`✓ Đã lưu ${savedItems.length} mục — Sẵn sàng chụp/quay tiếp`);
     }
+  } else if (stayOnCapture) {
+    showToast(`✓ Đã lưu ${savedItems.length} mục — Sẵn sàng chụp/quay tiếp`);
   } else {
     showToast(`Đã lưu ${savedItems.length} mục vào dự án`);
   }
@@ -786,15 +817,38 @@ $('input-library-files').addEventListener('change', async (e) => {
 // ==================== LIVE WEB CAMERA ====================
 const liveCam = new LiveCameraController($('live-cam-video'));
 
+function updateLiveCamSessionUI() {
+  const count = state.camSessionCount;
+  $('btn-cam-close').textContent = count > 0 ? `✓ Xong (${count})` : '✕ Đóng';
+  $('cam-session-badge').textContent = `Đã lưu: ${count}`;
+  if (state.camLastItem && state.camLastItem.thumbDataUrl) {
+    $('cam-last-thumb').src = state.camLastItem.thumbDataUrl;
+    $('cam-last-thumb-btn').classList.remove('hidden');
+    $('cam-thumb-spacer').classList.add('hidden');
+  } else {
+    $('cam-last-thumb-btn').classList.add('hidden');
+    $('cam-thumb-spacer').classList.remove('hidden');
+  }
+}
+
+function flashLiveCamera() {
+  const el = $('cam-flash');
+  el.classList.add('active');
+  setTimeout(() => el.classList.remove('active'), 110);
+}
+
 async function startLiveCamera(mode = 'photo') {
   state.camMode = mode;
+  state.camSessionCount = 0;
+  state.camLastItem = null;
   updateCamModeUI();
+  updateLiveCamSessionUI();
   openModal('modal-live-cam');
   try {
-    await liveCam.start(mode === 'video');
+    await liveCam.start();
   } catch (err) {
     closeModal('modal-live-cam');
-    showToast(err.message || 'Không mở được camera. Hãy dùng Camera iPhone.');
+    showToast(err.message || 'Không mở được camera. Hãy dùng Camera gốc iPhone.');
   }
 }
 
@@ -817,66 +871,53 @@ $('btn-cam-close').addEventListener('click', () => closeModal('modal-live-cam'))
 $('btn-cam-flip').addEventListener('click', async () => {
   if (state.isRecording) return;
   try {
-    await liveCam.toggleFacing(state.camMode === 'video');
+    await liveCam.toggleFacing();
   } catch (err) {
     showToast('Không đổi được camera');
   }
 });
 
-$('cam-mode-photo').addEventListener('click', async () => {
+$('cam-mode-photo').addEventListener('click', () => {
   if (state.isRecording || state.camMode === 'photo') return;
   state.camMode = 'photo';
   updateCamModeUI();
-  try {
-    await liveCam.start(false);
-  } catch {}
 });
 
-$('cam-mode-video').addEventListener('click', async () => {
+$('cam-mode-video').addEventListener('click', () => {
   if (state.isRecording || state.camMode === 'video') return;
   state.camMode = 'video';
   updateCamModeUI();
-  try {
-    await liveCam.start(true);
-  } catch {}
+});
+
+$('cam-last-thumb-btn').addEventListener('click', () => {
+  const last = state.camLastItem;
+  if (!last || state.isRecording) return;
+  closeModal('modal-live-cam');
+  openMediaViewer(last);
 });
 
 $('btn-cam-shutter').addEventListener('click', async () => {
   if (!state.currentProject) return;
 
   if (state.camMode === 'photo') {
+    flashLiveCamera();
+    const noteText = ($('input-next-capture-note').value || '').trim();
     const processed = await liveCam.snapCleanPhoto();
-    closeModal('modal-live-cam');
-    const meta = await resolveCaptureMetadata();
-    const item = {
-      id: uid('med'),
-      projectId: state.currentProject.id,
-      projectName: state.currentProject.name,
-      location: meta.location,
-      lat: meta.lat,
-      lng: meta.lng,
-      accuracy: meta.accuracy,
-      note: ($('input-next-capture-note').value || '').trim(),
-      capturedAt: Date.now(),
-      ...processed
-    };
-    await saveMedia(item);
-    $('input-next-capture-note').value = '';
-    state.currentMedia = await getMediaByProject(state.currentProject.id);
-    renderMediaGrid();
-    switchProjectTab('media');
-    if (state.settings.autoSharePhoto) {
-      await tryShareOrOpenViewer([item]);
-    } else {
-      showToast('Đã chụp ảnh & lưu vào dự án');
-    }
+    state.camSessionCount += 1;
+    state.camLastItem = { ...processed };
+    updateLiveCamSessionUI();
+
+    const saved = await saveProcessedMedia(processed, noteText);
+    state.camLastItem = saved;
+    updateLiveCamSessionUI();
+    showToast(`✓ Đã chụp ảnh #${state.camSessionCount} — Chạm tiếp để chụp`);
     return;
   }
 
   // Video mode
   if (!state.isRecording) {
     try {
-      liveCam.startVideoRecording();
+      await liveCam.startVideoRecording();
       state.isRecording = true;
       state.recStartAt = Date.now();
       $('btn-cam-shutter').classList.add('recording');
@@ -896,32 +937,16 @@ $('btn-cam-shutter').addEventListener('click', async () => {
     state.isRecording = false;
     $('btn-cam-shutter').classList.remove('recording');
     $('cam-rec-badge').classList.add('hidden');
+    const noteText = ($('input-next-capture-note').value || '').trim();
     const processed = await liveCam.stopVideoRecording();
-    closeModal('modal-live-cam');
+    state.camSessionCount += 1;
+    state.camLastItem = { ...processed };
+    updateLiveCamSessionUI();
 
-    const meta = await resolveCaptureMetadata();
-    const item = {
-      id: uid('med'),
-      projectId: state.currentProject.id,
-      projectName: state.currentProject.name,
-      location: meta.location,
-      lat: meta.lat,
-      lng: meta.lng,
-      accuracy: meta.accuracy,
-      note: ($('input-next-capture-note').value || '').trim(),
-      capturedAt: Date.now(),
-      ...processed
-    };
-    await saveMedia(item);
-    $('input-next-capture-note').value = '';
-    state.currentMedia = await getMediaByProject(state.currentProject.id);
-    renderMediaGrid();
-    switchProjectTab('media');
-    if (state.settings.autoSharePhoto) {
-      await tryShareOrOpenViewer([item]);
-    } else {
-      showToast('Đã quay video & lưu vào dự án');
-    }
+    const saved = await saveProcessedMedia(processed, noteText);
+    state.camLastItem = saved;
+    updateLiveCamSessionUI();
+    showToast(`✓ Đã lưu video #${state.camSessionCount} — Sẵn sàng quay tiếp`);
   }
 });
 
@@ -1027,6 +1052,9 @@ const sketchPad = new SketchPad($('sketch-canvas'), {
       el.textContent = pct;
     });
   },
+  onHint: (msg) => {
+    if (msg) showToast(msg, 3500);
+  },
   onChange: () => {
     if (!state.currentProject) return;
     clearTimeout(sketchSaveTimer);
@@ -1040,7 +1068,7 @@ const sketchPad = new SketchPad($('sketch-canvas'), {
 });
 
 function syncToolButtons(toolName) {
-  sketchPad.tool = toolName;
+  sketchPad.setTool(toolName);
   qsa('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === toolName));
 }
 
@@ -1106,6 +1134,7 @@ qsa('.btn-grid-any').forEach((btn) => {
 });
 
 $('btn-sketch-fullscreen').addEventListener('click', () => {
+  sketchPad._cancelPendingCurve();
   const wrap = $('sketch-board-wrap');
   wrap.classList.add('is-fullscreen');
   $('sketch-full-stage').appendChild(wrap);
@@ -1117,6 +1146,7 @@ $('btn-sketch-fullscreen').addEventListener('click', () => {
 });
 
 $('btn-sketch-exit-full').addEventListener('click', () => {
+  sketchPad._cancelPendingCurve();
   const wrap = $('sketch-board-wrap');
   wrap.classList.remove('is-fullscreen');
   $('sketch-inline-slot').appendChild(wrap);
@@ -1128,6 +1158,7 @@ $('btn-sketch-exit-full').addEventListener('click', () => {
 });
 
 $('btn-save-sketch-photo').addEventListener('click', async () => {
+  sketchPad._cancelPendingCurve();
   if (!state.currentProject || sketchPad.isBlank()) {
     showToast('Sơ đồ đang trống');
     return;
@@ -1346,7 +1377,7 @@ $('input-restore-json').addEventListener('change', async (e) => {
     setBackupStatus('Đang ghi vào bộ nhớ thiết bị...');
     await importBackupRecords(parsed, mode);
 
-    state.settings.autoSharePhoto = await getSetting('autoSharePhoto', true);
+    state.settings.autoSharePhoto = await getSetting('autoSharePhoto', false);
     state.settings.autoGeocode = await getSetting('autoGeocode', true);
     $('set-auto-share-photo').checked = state.settings.autoSharePhoto;
     $('set-auto-geocode').checked = state.settings.autoGeocode;
@@ -1368,7 +1399,7 @@ $('input-restore-json').addEventListener('change', async (e) => {
 
 // ==================== INIT ====================
 async function init() {
-  state.settings.autoSharePhoto = await getSetting('autoSharePhoto', true);
+  state.settings.autoSharePhoto = await getSetting('autoSharePhoto', false);
   state.settings.autoGeocode = await getSetting('autoGeocode', true);
   $('set-auto-share-photo').checked = state.settings.autoSharePhoto;
   $('set-auto-geocode').checked = state.settings.autoGeocode;

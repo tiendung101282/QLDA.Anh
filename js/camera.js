@@ -113,46 +113,32 @@ export class LiveCameraController {
   constructor(videoEl) {
     this.videoEl = videoEl;
     this.stream = null;
+    this.audioStream = null;
     this.recorder = null;
     this.recordedChunks = [];
     this.facingMode = 'environment';
-    this.withAudio = false;
   }
 
-  async start(withAudio = false) {
+  async start() {
     this.stop();
-    this.withAudio = withAudio;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      throw new Error('Trình duyệt không hỗ trợ Camera trực tiếp. Hãy dùng nút Camera iPhone.');
+      throw new Error('Trình duyệt không hỗ trợ Camera trực tiếp. Hãy dùng Camera gốc iPhone.');
     }
-    const constraints = {
+    this.stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: { ideal: this.facingMode },
         width: { ideal: 1920 },
         height: { ideal: 1080 }
       },
-      audio: withAudio
-    };
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia(constraints);
-    } catch (err) {
-      if (withAudio) {
-        // Retry without audio if mic blocked
-        this.stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: this.facingMode } },
-          audio: false
-        });
-      } else {
-        throw err;
-      }
-    }
+      audio: false
+    });
     this.videoEl.srcObject = this.stream;
     await this.videoEl.play();
   }
 
-  async toggleFacing(withAudio = this.withAudio) {
+  async toggleFacing() {
     this.facingMode = this.facingMode === 'environment' ? 'user' : 'environment';
-    await this.start(withAudio);
+    await this.start();
   }
 
   stop() {
@@ -166,6 +152,12 @@ export class LiveCameraController {
         track.stop();
       }
       this.stream = null;
+    }
+    if (this.audioStream) {
+      for (const track of this.audioStream.getTracks()) {
+        track.stop();
+      }
+      this.audioStream = null;
     }
     if (this.videoEl) {
       this.videoEl.srcObject = null;
@@ -195,10 +187,25 @@ export class LiveCameraController {
     };
   }
 
-  startVideoRecording() {
+  async startVideoRecording() {
     if (!this.stream || typeof MediaRecorder === 'undefined') {
-      throw new Error('Thiết bị không hỗ trợ quay video trực tiếp trong web. Hãy dùng nút Quay Video (Camera iPhone).');
+      throw new Error('Thiết bị không hỗ trợ quay video trực tiếp trong web. Hãy dùng nút Quay gốc iPhone.');
     }
+
+    // Grab microphone lazily so Photo <-> Video switching is instant without restarting camera
+    if (!this.audioStream) {
+      try {
+        this.audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        this.audioStream = null;
+      }
+    }
+
+    const combinedStream = new MediaStream([
+      ...this.stream.getVideoTracks(),
+      ...(this.audioStream ? this.audioStream.getAudioTracks() : [])
+    ]);
+
     const candidates = [
       'video/mp4;codecs=avc1',
       'video/mp4',
@@ -215,8 +222,8 @@ export class LiveCameraController {
     }
     this.recordedChunks = [];
     this.recorder = mimeType
-      ? new MediaRecorder(this.stream, { mimeType })
-      : new MediaRecorder(this.stream);
+      ? new MediaRecorder(combinedStream, { mimeType })
+      : new MediaRecorder(combinedStream);
 
     this.recorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) {

@@ -109,7 +109,10 @@
           </div>
 
           <div id="selection-bar" class="selection-bar hidden">
-            <span id="selection-count">Đã chọn 0</span>
+            <div class="selection-head">
+              <span id="selection-count">Đã chọn 0</span>
+              <button id="btn-select-all" type="button" class="chip-btn">Chọn tất cả</button>
+            </div>
             <div class="selection-actions">
               <button id="btn-batch-save-iphone" class="btn btn-sm btn-primary">Lưu bản gốc</button>
               <button id="btn-batch-save-stamped" class="btn btn-sm btn-accent">Tải ảnh có thông tin</button>
@@ -135,28 +138,16 @@
               <div class="meta-row-small">🛰️ <span id="cap-gps-text">Chưa có tọa độ</span></div>
             </div>
 
-            <div class="capture-note-box">
-              <label for="input-next-capture-note">Ghi chú nhanh cho ảnh/video sắp chụp (không bắt buộc):</label>
-              <input id="input-next-capture-note" type="text" placeholder="VD: Mặt tiền hướng Đông, cột góc phải..." />
+            <div class="capture-session-bar">
+              <span>Trong dự án: <strong id="cap-media-count">0</strong> ảnh/video</span>
+              <button id="btn-goto-media-tab" type="button" class="chip-btn active">Xem &amp; thêm thông tin →</button>
             </div>
 
             <div class="capture-buttons-grid">
-              <button id="btn-native-photo" class="capture-big-btn primary" type="button">
-                <span class="cap-ico">📷</span>
-                <span class="cap-title">Chụp ảnh (Camera iPhone)</span>
-                <span class="cap-desc">Nét nhất, hỗ trợ Zoom/HDR gốc</span>
-              </button>
-
-              <button id="btn-native-video" class="capture-big-btn danger" type="button">
-                <span class="cap-ico">🎥</span>
-                <span class="cap-title">Quay video (Camera iPhone)</span>
-                <span class="cap-desc">Quay phim hiện trường chất lượng gốc</span>
-              </button>
-
-              <button id="btn-live-web-cam" class="capture-big-btn secondary" type="button">
-                <span class="cap-ico">📱</span>
-                <span class="cap-title">Camera trực tiếp trong Web</span>
-                <span class="cap-desc">Chụp/quay nhanh ngay trong giao diện app</span>
+              <button id="btn-live-web-cam" class="capture-big-btn primary" type="button">
+                <span class="cap-ico">📸</span>
+                <span class="cap-title">Chụp ảnh / Quay video</span>
+                <span class="cap-desc">Chụp &amp; quay liên tục, chuyển nhanh Ảnh ↔ Video ngay trong camera</span>
               </button>
 
               <button id="btn-import-library" class="capture-big-btn outline" type="button">
@@ -164,6 +155,17 @@
                 <span class="cap-title">Chọn từ Thư viện iPhone</span>
                 <span class="cap-desc">Thêm nhiều ảnh/video có sẵn vào dự án</span>
               </button>
+            </div>
+
+            <div class="native-fallback-row">
+              <span>Camera gốc iPhone:</span>
+              <button id="btn-native-photo" type="button" class="chip-btn">📷 Chụp gốc</button>
+              <button id="btn-native-video" type="button" class="chip-btn">🎥 Quay gốc</button>
+            </div>
+
+            <div class="capture-note-box">
+              <label for="input-next-capture-note">Ghi chú nhanh trước khi chụp (tùy chọn — có thể thêm sau trong thư viện):</label>
+              <input id="input-next-capture-note" type="text" placeholder="Để trống nếu muốn chụp nhanh liên tục..." />
             </div>
 
             <div class="clean-note-banner">
@@ -208,7 +210,9 @@
               <div class="tool-group" role="group" aria-label="Công cụ vẽ">
                 <button class="tool-btn active" data-tool="pen" title="Bút vẽ">✏️ Vẽ</button>
                 <button class="tool-btn" data-tool="line" title="Đoạn thẳng">📏 Thẳng</button>
+                <button class="tool-btn" data-tool="curve" title="Đường cong">〰️ Cong</button>
                 <button class="tool-btn" data-tool="rect" title="Hình chữ nhật">▭ Khung</button>
+                <button class="tool-btn" data-tool="circle" title="Đường tròn">◯ Tròn</button>
                 <button class="tool-btn" data-tool="arrow" title="Mũi tên">↗ Mũi tên</button>
                 <button class="tool-btn" data-tool="text" title="Chèn chữ kích thước">T Chữ</button>
                 <button class="tool-btn" data-tool="eraser" title="Tẩy">🧹 Tẩy</button>
@@ -337,6 +341,7 @@
 
       <div class="live-cam-stage">
         <video id="live-cam-video" playsinline autoplay muted></video>
+        <div id="cam-flash" class="cam-flash"></div>
         <div id="cam-rec-badge" class="rec-badge hidden">● REC <span id="cam-rec-timer">00:00</span></div>
       </div>
 
@@ -345,10 +350,17 @@
           <button id="cam-mode-photo" class="cam-mode-btn active" type="button">CHỤP ẢNH</button>
           <button id="cam-mode-video" class="cam-mode-btn" type="button">QUAY VIDEO</button>
         </div>
-        <button id="btn-cam-shutter" class="shutter-btn" type="button" aria-label="Chụp hoặc quay">
-          <span class="shutter-inner"></span>
-        </button>
-        <p class="cam-clean-tip">Ảnh/video lưu bản gốc sạch (không chèn chữ)</p>
+        <div class="cam-shutter-row">
+          <button id="cam-last-thumb-btn" class="cam-thumb-btn hidden" type="button" title="Xem ảnh/video vừa chụp">
+            <img id="cam-last-thumb" alt="Vừa chụp" />
+          </button>
+          <div id="cam-thumb-spacer" class="cam-thumb-spacer"></div>
+          <button id="btn-cam-shutter" class="shutter-btn" type="button" aria-label="Chụp hoặc quay">
+            <span class="shutter-inner"></span>
+          </button>
+          <div class="cam-session-counter" id="cam-session-badge">Đã chụp: 0</div>
+        </div>
+        <p class="cam-clean-tip">Chế độ chụp/quay liên tục — bấm Xong để về thêm ghi chú hoặc xuất báo cáo</p>
       </div>
     </div>
   </div>
@@ -462,8 +474,8 @@
       <div class="modal-body help-body">
         <div class="setting-box">
           <label class="check-row">
-            <input id="set-auto-share-photo" type="checkbox" checked />
-            <span>Tự động mở hộp thoại <strong>Lưu vào Ảnh iPhone</strong> ngay sau khi chụp/quay</span>
+            <input id="set-auto-share-photo" type="checkbox" />
+            <span>Tự động mở hộp thoại <strong>Lưu vào Ảnh iPhone</strong> ngay sau khi chụp bằng Camera gốc (tắt để chụp liên tục nhanh hơn)</span>
           </label>
           <label class="check-row">
             <input id="set-auto-geocode" type="checkbox" checked />
@@ -535,7 +547,9 @@
         <div class="glass-tool-strip">
           <button class="tool-btn glass-tool active" data-tool="pen">✏️ Vẽ</button>
           <button class="tool-btn glass-tool" data-tool="line">📏 Thẳng</button>
+          <button class="tool-btn glass-tool" data-tool="curve">〰️ Cong</button>
           <button class="tool-btn glass-tool" data-tool="rect">▭ Khung</button>
+          <button class="tool-btn glass-tool" data-tool="circle">◯ Tròn</button>
           <button class="tool-btn glass-tool" data-tool="arrow">↗ Mũi tên</button>
           <button class="tool-btn glass-tool" data-tool="text">T Chữ</button>
           <button class="tool-btn glass-tool" data-tool="eraser">🧹 Tẩy</button>

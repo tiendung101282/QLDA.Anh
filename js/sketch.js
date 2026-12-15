@@ -10,7 +10,7 @@ export class SketchPad {
     this.canvas.width = this.width;
     this.canvas.height = this.height;
 
-    this.tool = 'pen'; // pen | line | rect | arrow | text | eraser | pan
+    this.tool = 'pen'; // pen | line | curve | rect | circle | arrow | text | eraser | pan
     this.color = '#111827';
     this.lineWidth = 4;
     this.gridEnabled = true;
@@ -48,14 +48,34 @@ export class SketchPad {
     this.pinchStartMidY = 0;
     this.snapshotBeforeStroke = null;
     this.snapshotBeforePinch = null;
+    this.curveState = null;
 
     this.onChange = options.onChange || (() => {});
     this.onZoomChange = options.onZoomChange || (() => {});
+    this.onHint = options.onHint || (() => {});
     this.onTextRequest = options.onTextRequest || null;
 
     this._bindEvents();
     this.pushHistory();
     this.fitSheetToViewport();
+  }
+
+  setTool(toolName) {
+    if (this.tool !== toolName) {
+      this._cancelPendingCurve();
+    }
+    this.tool = toolName;
+  }
+
+  _cancelPendingCurve() {
+    if (this.curveState && this.curveState.baseSnapshot) {
+      this.ctx.putImageData(this.curveState.baseSnapshot, 0, 0);
+    }
+    this.curveState = null;
+    this.isDrawing = false;
+    this.snapshotBeforeStroke = null;
+    this.snapshotBeforePinch = null;
+    this.onHint('');
   }
 
   _getCoords(e) {
@@ -202,7 +222,9 @@ export class SketchPad {
 
     // Second finger starts pinch-zoom + 2-finger pan
     if (this.activePointers.size >= 2) {
-      if (this.isDrawing && this.snapshotBeforePinch) {
+      if (this.curveState) {
+        this._cancelPendingCurve();
+      } else if (this.isDrawing && this.snapshotBeforePinch) {
         this.ctx.putImageData(this.snapshotBeforePinch, 0, 0);
         this.ctx.globalCompositeOperation = 'source-over';
       }
@@ -247,6 +269,17 @@ export class SketchPad {
       return;
     }
 
+    // Step 2 of 2-step Bezier curve: bend midpoint to finger
+    if (this.tool === 'curve' && this.curveState) {
+      this.isDrawing = true;
+      this.lastX = x;
+      this.lastY = y;
+      this.snapshotBeforeStroke = this.curveState.baseSnapshot;
+      this.ctx.putImageData(this.curveState.baseSnapshot, 0, 0);
+      this._drawCurvePreview(this.ctx, this.curveState, x, y, true);
+      return;
+    }
+
     // Save clean snapshot in case 2nd finger arrives milliseconds later to pinch-zoom
     this.snapshotBeforePinch = this.ctx.getImageData(0, 0, this.width, this.height);
     this.isDrawing = true;
@@ -255,7 +288,13 @@ export class SketchPad {
     this.lastX = x;
     this.lastY = y;
 
-    if (this.tool === 'line' || this.tool === 'rect' || this.tool === 'arrow') {
+    if (
+      this.tool === 'line' ||
+      this.tool === 'rect' ||
+      this.tool === 'circle' ||
+      this.tool === 'arrow' ||
+      this.tool === 'curve'
+    ) {
       this.snapshotBeforeStroke = this.snapshotBeforePinch;
     } else {
       this._setupStroke(this.ctx);
@@ -329,9 +368,16 @@ export class SketchPad {
       this.ctx.stroke();
       this.lastX = x;
       this.lastY = y;
+    } else if (this.tool === 'curve' && this.curveState) {
+      this.lastX = x;
+      this.lastY = y;
+      this.ctx.putImageData(this.curveState.baseSnapshot, 0, 0);
+      this._drawCurvePreview(this.ctx, this.curveState, x, y, true);
     } else if (this.snapshotBeforeStroke) {
+      this.lastX = x;
+      this.lastY = y;
       this.ctx.putImageData(this.snapshotBeforeStroke, 0, 0);
-      this._drawShape(this.ctx, this.tool, this.startX, this.startY, x, y);
+      this._drawShape(this.ctx, this.tool, this.startX, this.startY, x, y, true);
     }
   }
 
@@ -355,6 +401,43 @@ export class SketchPad {
 
     if (!this.isDrawing) return;
     this.isDrawing = false;
+
+    if (this.tool === 'curve' && !this.curveState) {
+      const dist = Math.hypot(this.lastX - this.startX, this.lastY - this.startY);
+      if (dist < 8) {
+        if (this.snapshotBeforeStroke) this.ctx.putImageData(this.snapshotBeforeStroke, 0, 0);
+        this.snapshotBeforeStroke = null;
+        this.snapshotBeforePinch = null;
+        return;
+      }
+      this.curveState = {
+        x1: this.startX,
+        y1: this.startY,
+        x2: this.lastX,
+        y2: this.lastY,
+        baseSnapshot: this.snapshotBeforeStroke
+      };
+      const midX = (this.startX + this.lastX) / 2;
+      const midY = (this.startY + this.lastY) / 2;
+      this.ctx.putImageData(this.curveState.baseSnapshot, 0, 0);
+      this._drawCurvePreview(this.ctx, this.curveState, midX, midY, true);
+      this.snapshotBeforeStroke = null;
+      this.snapshotBeforePinch = null;
+      this.onHint('Chạm hoặc kéo điểm giữa để uốn cong đường');
+      return;
+    }
+
+    if (this.tool === 'curve' && this.curveState) {
+      this.ctx.putImageData(this.curveState.baseSnapshot, 0, 0);
+      this._drawCurvePreview(this.ctx, this.curveState, this.lastX, this.lastY, false);
+      this.curveState = null;
+      this.onHint('');
+    } else if (this.tool === 'circle' && this.snapshotBeforeStroke) {
+      // Re-draw clean circle without preview radius guide
+      this.ctx.putImageData(this.snapshotBeforeStroke, 0, 0);
+      this._drawShape(this.ctx, 'circle', this.startX, this.startY, this.lastX, this.lastY, false);
+    }
+
     this.ctx.globalCompositeOperation = 'source-over';
     this.snapshotBeforeStroke = null;
     this.snapshotBeforePinch = null;
@@ -362,7 +445,47 @@ export class SketchPad {
     this.onChange();
   }
 
-  _drawShape(ctx, type, x1, y1, x2, y2) {
+  _drawCurvePreview(ctx, curve, passX, passY, showHandles) {
+    const { x1, y1, x2, y2 } = curve;
+    // Control point so quadratic Bezier at t=0.5 passes directly through (passX, passY)
+    const cx = 2 * passX - (x1 + x2) / 2;
+    const cy = 2 * passY - (y1 + y2) / 2;
+
+    ctx.save();
+    this._setupStroke(ctx);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+
+    if (showHandles) {
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(37, 99, 235, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (const [px, py, fill] of [
+        [x1, y1, '#2563eb'],
+        [x2, y2, '#2563eb'],
+        [passX, passY, '#dc2626']
+      ]) {
+        ctx.beginPath();
+        ctx.arc(px, py, 8, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawShape(ctx, type, x1, y1, x2, y2, isPreview = false) {
     ctx.save();
     this._setupStroke(ctx);
     ctx.beginPath();
@@ -370,8 +493,31 @@ export class SketchPad {
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
+    } else if (type === 'curve') {
+      ctx.setLineDash([10, 6]);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
     } else if (type === 'rect') {
       ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    } else if (type === 'circle') {
+      const r = Math.hypot(x2 - x1, y2 - y1);
+      ctx.arc(x1, y1, r, 0, Math.PI * 2);
+      ctx.stroke();
+      if (isPreview) {
+        ctx.setLineDash([8, 6]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.6)';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(x1, y1, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#2563eb';
+        ctx.fill();
+      }
     } else if (type === 'arrow') {
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -439,6 +585,10 @@ export class SketchPad {
   }
 
   undo() {
+    if (this.curveState) {
+      this._cancelPendingCurve();
+      return true;
+    }
     if (!this.canUndo()) return false;
     this.historyIndex -= 1;
     this.ctx.putImageData(this.history[this.historyIndex], 0, 0);
@@ -447,6 +597,7 @@ export class SketchPad {
   }
 
   redo() {
+    this._cancelPendingCurve();
     if (!this.canRedo()) return false;
     this.historyIndex += 1;
     this.ctx.putImageData(this.history[this.historyIndex], 0, 0);
@@ -455,6 +606,8 @@ export class SketchPad {
   }
 
   clear(notify = true) {
+    this.curveState = null;
+    this.onHint('');
     this.ctx.clearRect(0, 0, this.width, this.height);
     this.pushHistory();
     if (notify) this.onChange();
@@ -515,6 +668,7 @@ export class SketchPad {
   }
 
   async loadFromDataUrl(dataUrl) {
+    this._cancelPendingCurve();
     this.ctx.clearRect(0, 0, this.width, this.height);
     if (dataUrl) {
       await new Promise((resolve) => {
