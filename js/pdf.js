@@ -6,13 +6,6 @@ const PAGE_H_PX = 1754;
 const A4_W_PT = 595.28;
 const A4_H_PT = 841.89;
 
-function formatDateTime(ts) {
-  if (!ts) return '—';
-  const d = new Date(ts);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
 function dataUrlToUint8Array(dataUrl) {
   const base64 = dataUrl.split(',')[1];
   const bin = atob(base64);
@@ -255,15 +248,13 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
   const {
     includeCover = true,
     includeSketch = true,
-    includeVideos = true,
     photosPerPage = 1
   } = options;
 
   const images = mediaItems.filter((m) => m.type === 'image');
-  const videos = mediaItems.filter((m) => m.type === 'video');
   const rawPages = [];
 
-  const totalWork = (includeCover ? 1 : 0) + images.length + (includeVideos && videos.length ? 1 : 0);
+  const totalWork = (includeCover ? 1 : 0) + images.length;
   let doneWork = 0;
   const tick = (label) => {
     doneWork++;
@@ -310,7 +301,7 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
     iy = drawMetaRow(
       ctx,
       'Ngày xuất PDF:',
-      `${formatDateTime(Date.now())}   |   Tư liệu: ${images.length} ảnh, ${videos.length} video`,
+      `${formatDateOnly(Date.now())}   |   Số ảnh trong báo cáo: ${images.length} ảnh`,
       88,
       iy,
       PAGE_W_PX - 176
@@ -452,62 +443,6 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
 
       rawPages.push({ canvas, ctx });
       tick(`Đang xử lý ảnh ${i + 1}/${images.length}...`);
-    }
-  }
-
-  // 3. Videos summary page(s)
-  if (includeVideos && videos.length > 0) {
-    const perPage = 4;
-    for (let i = 0; i < videos.length; i += perPage) {
-      const { canvas, ctx } = makeCanvas();
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, PAGE_W_PX, 100);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('DANH SÁCH VIDEO HIỆN TRƯỜNG', 60, 62);
-
-      const slice = videos.slice(i, i + perPage);
-      for (let s = 0; s < slice.length; s++) {
-        const v = slice[s];
-        const vy = 135 + s * 375;
-        drawRoundedRect(ctx, 60, vy, PAGE_W_PX - 120, 345, 16);
-        ctx.fillStyle = '#f8fafc';
-        ctx.fill();
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        // Video poster thumb
-        const tx = 84, ty = vy + 24, tw = 380, th = 297;
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(tx, ty, tw, th);
-        if (v.thumbDataUrl) {
-          try {
-            const img = await loadImageFromSource(v.thumbDataUrl);
-            drawFitImage(ctx, img, tx, ty, tw, th);
-          } catch {}
-        }
-        // Badge
-        ctx.fillStyle = 'rgba(220, 38, 38, 0.9)';
-        drawRoundedRect(ctx, tx + 12, ty + 12, 110, 36, 8);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '700 20px -apple-system, sans-serif';
-        ctx.fillText('VIDEO', tx + 34, ty + 37);
-
-        // Info
-        let my = vy + 50;
-        const ix = tx + tw + 28;
-        const mw = PAGE_W_PX - 90 - ix;
-        my = drawMetaRow(ctx, 'Video:', `#${i + s + 1} (${v.duration ? `${Math.round(v.duration)}s` : 'Clip'})`, ix, my, mw);
-        my = drawMetaRow(ctx, 'Dự án:', project.name || '—', ix, my, mw);
-        my = drawMetaRow(ctx, 'Địa điểm:', v.location || project.location || 'Chưa cập nhật', ix, my, mw);
-        my = drawMetaRow(ctx, 'Tọa độ:', GPSManager.formatCoords(v.lat, v.lng, v.accuracy), ix, my, mw);
-        drawMetaRow(ctx, 'Thời gian:', formatDateTime(v.capturedAt), ix, my, mw);
-      }
-
-      rawPages.push({ canvas, ctx });
-      tick('Đang tạo trang danh sách video...');
     }
   }
 

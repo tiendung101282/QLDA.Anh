@@ -27,7 +27,7 @@
             </div>
           </div>
           <div class="topbar-actions">
-            <button id="btn-open-help" class="icon-btn" title="Hướng dẫn &amp; Cài đặt" aria-label="Cài đặt">
+            <button id="btn-open-help" class="icon-btn btn-open-settings" title="Cài đặt &amp; Sao lưu" aria-label="Cài đặt">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="3"></circle>
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -71,11 +71,17 @@
             <p id="proj-location-display" class="project-loc-text">Chưa có địa điểm</p>
           </div>
           <div class="topbar-actions">
-            <button id="btn-open-pdf" class="btn btn-accent btn-sm">Xuất PDF</button>
+            <button id="btn-open-pdf" class="btn btn-accent btn-sm">Xuất báo cáo</button>
             <button id="btn-edit-project" class="icon-btn" title="Sửa thông tin dự án" aria-label="Sửa dự án">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+              </svg>
+            </button>
+            <button type="button" class="icon-btn btn-open-settings" title="Cài đặt &amp; Sao lưu" aria-label="Cài đặt">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
               </svg>
             </button>
           </div>
@@ -107,7 +113,7 @@
             <div class="selection-actions">
               <button id="btn-batch-save-iphone" class="btn btn-sm btn-primary">Lưu bản gốc</button>
               <button id="btn-batch-save-stamped" class="btn btn-sm btn-accent">Tải ảnh có thông tin</button>
-              <button id="btn-batch-pdf" class="btn btn-sm btn-secondary">PDF mục chọn</button>
+              <button id="btn-batch-pdf" class="btn btn-sm btn-secondary">Xuất báo cáo</button>
               <button id="btn-batch-delete" class="btn btn-sm btn-danger">Xóa</button>
             </div>
           </div>
@@ -192,8 +198,9 @@
             <div class="section-head">
               <h3>Vẽ tay sơ đồ nhà, đất</h3>
               <div class="sketch-head-actions">
-                <button id="btn-toggle-grid" type="button" class="chip-btn active">Lưới ô</button>
-                <button id="btn-save-sketch-photo" type="button" class="chip-btn">Lưu thành ảnh</button>
+                <button id="btn-toggle-grid" type="button" class="chip-btn btn-grid-any active">Lưới ô</button>
+                <button id="btn-save-sketch-photo" type="button" class="chip-btn">Lưu ảnh</button>
+                <button id="btn-sketch-fullscreen" type="button" class="chip-btn active">⛶ Phóng to</button>
               </div>
             </div>
 
@@ -205,6 +212,7 @@
                 <button class="tool-btn" data-tool="arrow" title="Mũi tên">↗ Mũi tên</button>
                 <button class="tool-btn" data-tool="text" title="Chèn chữ kích thước">T Chữ</button>
                 <button class="tool-btn" data-tool="eraser" title="Tẩy">🧹 Tẩy</button>
+                <button class="tool-btn" data-tool="pan" title="Kéo di chuyển khi phóng to">✋ Kéo</button>
               </div>
 
               <div class="tool-row-2">
@@ -223,17 +231,24 @@
                 </div>
 
                 <div class="history-btns">
-                  <button id="btn-sketch-undo" type="button" class="chip-btn" title="Hoàn tác">↩</button>
-                  <button id="btn-sketch-redo" type="button" class="chip-btn" title="Làm lại">↪</button>
-                  <button id="btn-sketch-clear" type="button" class="chip-btn danger-text" title="Xóa hết">Xóa</button>
+                  <button type="button" class="chip-btn btn-zoom-out" title="Thu nhỏ">−</button>
+                  <button type="button" class="chip-btn btn-zoom-reset sketch-zoom-val" title="Về 100%">100%</button>
+                  <button type="button" class="chip-btn btn-zoom-in" title="Phóng to">+</button>
+                  <button id="btn-sketch-undo" type="button" class="chip-btn btn-sketch-undo-any" title="Hoàn tác">↩</button>
+                  <button id="btn-sketch-redo" type="button" class="chip-btn btn-sketch-redo-any" title="Làm lại">↪</button>
+                  <button id="btn-sketch-clear" type="button" class="chip-btn btn-clear-any danger-text" title="Xóa hết">Xóa</button>
                 </div>
               </div>
             </div>
 
-            <div id="sketch-board-wrap" class="sketch-board-wrap has-grid">
-              <canvas id="sketch-canvas"></canvas>
+            <div id="sketch-inline-slot" class="sketch-inline-slot">
+              <div id="sketch-board-wrap" class="sketch-board-wrap">
+                <div id="sketch-sheet" class="sketch-sheet has-grid">
+                  <canvas id="sketch-canvas"></canvas>
+                </div>
+              </div>
             </div>
-            <p class="sketch-hint">Mẹo: Sơ đồ tự động lưu và được đưa vào trang đầu khi Xuất PDF. Chạm công cụ <strong>T Chữ</strong> rồi chạm vào sơ đồ để ghi kích thước (VD: 5m x 20m).</p>
+            <p class="sketch-hint">Mẹo: Nhấn <strong>⛶ Phóng to</strong> để vẽ toàn màn hình. Dùng <strong>2 ngón tay</strong> hoặc nút <strong>+ / −</strong> để phóng to/kéo vùng vẽ chính xác. Chạm <strong>T Chữ</strong> để ghi kích thước.</p>
           </div>
         </div>
       </main>
@@ -384,11 +399,19 @@
     <div class="modal-backdrop" data-close="modal-pdf"></div>
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Xuất báo cáo PDF</h3>
+        <h3>Xuất báo cáo</h3>
         <button class="close-btn" data-close="modal-pdf" aria-label="Đóng">✕</button>
       </div>
       <div class="modal-body">
-        <p class="pdf-desc">File PDF sẽ tự động chèn <strong>Tên dự án, Địa điểm, Tọa độ GPS</strong> vào từng ảnh và trang bìa.</p>
+        <div class="field">
+          <label>Chọn định dạng báo cáo</label>
+          <div class="format-pills" role="radiogroup" aria-label="Định dạng báo cáo">
+            <button type="button" class="format-btn active" data-format="pdf">📄 File PDF (.pdf)</button>
+            <button type="button" class="format-btn" data-format="docx">📝 File Word (.docx)</button>
+          </div>
+        </div>
+
+        <p class="pdf-desc">Báo cáo sẽ tự động chèn <strong>Tên dự án, Địa điểm, Tọa độ GPS</strong> vào trang bìa và từng ảnh hiện trường.</p>
 
         <label class="check-row">
           <input id="pdf-opt-cover" type="checkbox" checked />
@@ -398,13 +421,9 @@
           <input id="pdf-opt-sketch" type="checkbox" checked />
           <span>Đính kèm sơ đồ vẽ tay nhà/đất (nếu có)</span>
         </label>
-        <label class="check-row">
-          <input id="pdf-opt-videos" type="checkbox" checked />
-          <span>Bảng tổng hợp Video (ảnh xem trước + tọa độ)</span>
-        </label>
 
         <div class="field" style="margin-top: 12px;">
-          <label for="pdf-opt-layout">Bố cục ảnh trên mỗi trang PDF</label>
+          <label for="pdf-opt-layout">Bố cục ảnh trên mỗi trang</label>
           <select id="pdf-opt-layout">
             <option value="1">1 ảnh / trang (Lớn, rõ nét chi tiết)</option>
             <option value="2">2 ảnh / trang (Gọn, tiết kiệm trang)</option>
@@ -417,16 +436,16 @@
         </div>
 
         <div id="pdf-result-box" class="pdf-result hidden">
-          <p>✅ Đã tạo file PDF thành công!</p>
+          <p id="pdf-result-msg">✅ Đã tạo báo cáo thành công!</p>
           <div class="pdf-result-actions">
             <button id="btn-share-pdf" type="button" class="btn btn-primary">Chia sẻ / Lưu trên iPhone</button>
-            <a id="btn-download-pdf" class="btn btn-secondary" download="bao-cao.pdf">Tải xuống PDF</a>
+            <a id="btn-download-pdf" class="btn btn-secondary" download="bao-cao.pdf">Tải xuống</a>
           </div>
         </div>
 
         <div class="modal-foot">
           <button type="button" class="btn btn-secondary" data-close="modal-pdf">Đóng</button>
-          <button id="btn-generate-pdf" type="button" class="btn btn-accent">Tạo file PDF</button>
+          <button id="btn-generate-pdf" type="button" class="btn btn-accent">Tạo báo cáo PDF</button>
         </div>
       </div>
     </div>
@@ -437,7 +456,7 @@
     <div class="modal-backdrop" data-close="modal-help"></div>
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Cài đặt &amp; Hướng dẫn iPhone</h3>
+        <h3>Cài đặt, Sao lưu &amp; Hướng dẫn</h3>
         <button class="close-btn" data-close="modal-help" aria-label="Đóng">✕</button>
       </div>
       <div class="modal-body help-body">
@@ -450,6 +469,26 @@
             <input id="set-auto-geocode" type="checkbox" checked />
             <span>Tự động lấy tên địa điểm từ GPS (khi có mạng)</span>
           </label>
+        </div>
+
+        <div class="backup-box">
+          <h4>💾 Sao lưu &amp; Khôi phục dữ liệu (JSON)</h4>
+          <p class="backup-desc">Xuất toàn bộ dự án, ảnh, video, ghi chú và sơ đồ ra 1 file <code>.json</code> để lưu dự phòng hoặc chuyển sang điện thoại khác.</p>
+          <button id="btn-backup-json" type="button" class="btn btn-primary btn-block">
+            ⬇️ Sao lưu toàn bộ dữ liệu (.json)
+          </button>
+
+          <div class="restore-row">
+            <select id="restore-mode" aria-label="Chế độ khôi phục">
+              <option value="merge">Gộp thêm vào dữ liệu hiện có</option>
+              <option value="replace">Thay thế toàn bộ dữ liệu hiện có</option>
+            </select>
+            <button id="btn-restore-json" type="button" class="btn btn-secondary">
+              ⬆️ Khôi phục (.json)
+            </button>
+          </div>
+          <input id="input-restore-json" type="file" accept=".json,application/json" class="sr-only" />
+          <p id="backup-status" class="backup-status hidden"></p>
         </div>
 
         <div class="guide-box">
@@ -466,6 +505,56 @@
         </div>
 
         <div id="storage-info" class="storage-info">Đang tính dung lượng lưu trữ...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: FULLSCREEN SKETCH ==================== -->
+  <div id="modal-sketch-full" class="modal modal-fullscreen hidden" role="dialog" aria-modal="true">
+    <div class="sketch-full-shell">
+      <div id="sketch-full-stage" class="sketch-full-stage"></div>
+
+      <!-- Translucent Top Floating Bar -->
+      <div class="sketch-float-top">
+        <button id="btn-sketch-exit-full" type="button" class="glass-btn">✕ Thu nhỏ</button>
+        <div class="glass-group">
+          <button type="button" class="glass-btn btn-zoom-out" title="Thu nhỏ">−</button>
+          <button type="button" class="glass-btn btn-zoom-reset sketch-zoom-val" title="Về 100%">100%</button>
+          <button type="button" class="glass-btn btn-zoom-in" title="Phóng to">+</button>
+        </div>
+        <div class="glass-group">
+          <button type="button" class="glass-btn btn-sketch-undo-any" title="Hoàn tác">↩</button>
+          <button type="button" class="glass-btn btn-sketch-redo-any" title="Làm lại">↪</button>
+          <button type="button" class="glass-btn btn-grid-any active" title="Bật/tắt lưới">Lưới</button>
+          <button type="button" class="glass-btn btn-clear-any danger-glass" title="Xóa hết">Xóa</button>
+        </div>
+      </div>
+
+      <!-- Translucent Bottom Floating Toolbar -->
+      <div class="sketch-float-bottom">
+        <div class="glass-tool-strip">
+          <button class="tool-btn glass-tool active" data-tool="pen">✏️ Vẽ</button>
+          <button class="tool-btn glass-tool" data-tool="line">📏 Thẳng</button>
+          <button class="tool-btn glass-tool" data-tool="rect">▭ Khung</button>
+          <button class="tool-btn glass-tool" data-tool="arrow">↗ Mũi tên</button>
+          <button class="tool-btn glass-tool" data-tool="text">T Chữ</button>
+          <button class="tool-btn glass-tool" data-tool="eraser">🧹 Tẩy</button>
+          <button class="tool-btn glass-tool" data-tool="pan">✋ Kéo</button>
+        </div>
+        <div class="glass-style-row">
+          <div class="color-dots">
+            <button class="color-dot active" data-color="#111827" style="background:#111827" aria-label="Đen"></button>
+            <button class="color-dot" data-color="#dc2626" style="background:#dc2626" aria-label="Đỏ"></button>
+            <button class="color-dot" data-color="#2563eb" style="background:#2563eb" aria-label="Xanh dương"></button>
+            <button class="color-dot" data-color="#16a34a" style="background:#16a34a" aria-label="Xanh lá"></button>
+            <button class="color-dot" data-color="#d97706" style="background:#d97706" aria-label="Cam"></button>
+          </div>
+          <div class="size-dots">
+            <button class="size-btn glass-size active" data-size="4">Mảnh</button>
+            <button class="size-btn glass-size" data-size="8">Vừa</button>
+            <button class="size-btn glass-size" data-size="14">Đậm</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

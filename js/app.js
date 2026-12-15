@@ -10,13 +10,18 @@ import {
   updateMedia,
   deleteMedia,
   getSetting,
-  setSetting
+  setSetting,
+  getAllMedia,
+  getAllSettings,
+  importBackupRecords
 } from './db.js';
 import { GPSManager } from './gps.js';
 import { SketchPad } from './sketch.js';
 import { processCapturedFile, LiveCameraController } from './camera.js';
 import { createStampedPhotoFile } from './stamp.js';
+import { createBackupFile, parseBackupJsonText } from './backup.js';
 import { generateProjectPdf } from './pdf.js';
+import { generateProjectDocx } from './docx.js';
 
 const gps = new GPSManager();
 
@@ -33,6 +38,7 @@ const state = {
   pdfBlobUrl: null,
   pdfFile: null,
   pdfSubsetIds: null,
+  exportFormat: 'pdf',
   settings: {
     autoSharePhoto: true,
     autoGeocode: true
@@ -216,7 +222,19 @@ function renderProjectsList() {
     badges.appendChild(b3);
 
     info.append(title, loc, badges);
-    card.append(thumb, info);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'project-delete-btn';
+    delBtn.title = 'Xóa dự án';
+    delBtn.setAttribute('aria-label', `Xóa dự án ${p.name}`);
+    delBtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      confirmAndDeleteProject(p.id, p.name);
+    });
+
+    card.append(thumb, info, delBtn);
     listEl.appendChild(card);
   }
 }
@@ -307,16 +325,27 @@ $('form-project').addEventListener('submit', async (e) => {
   showToast(existing ? 'Đã cập nhật dự án' : 'Đã tạo dự án mới');
 });
 
-$('btn-delete-project').addEventListener('click', async () => {
-  const id = $('proj-form-id').value;
-  if (!id) return;
-  if (!window.confirm('Xóa dự án này cùng toàn bộ ảnh, video, ghi chú và sơ đồ bên trong?')) return;
+async function confirmAndDeleteProject(id, name = '') {
+  if (!id) return false;
+  const label = name ? `"${name}"` : 'này';
+  if (!window.confirm(`Xóa dự án ${label} cùng toàn bộ ảnh, video, ghi chú và sơ đồ bên trong?`)) {
+    return false;
+  }
   await deleteProject(id);
-  closeModal('modal-project');
-  state.currentProject = null;
-  switchMainView('projects');
+  if (state.currentProject && state.currentProject.id === id) {
+    state.currentProject = null;
+    switchMainView('projects');
+  }
   await loadProjectsView();
   showToast('Đã xóa dự án');
+  return true;
+}
+
+$('btn-delete-project').addEventListener('click', async () => {
+  const id = $('proj-form-id').value;
+  const name = $('proj-form-name').value.trim();
+  const ok = await confirmAndDeleteProject(id, name);
+  if (ok) closeModal('modal-project');
 });
 
 // ==================== PROJECT DETAIL VIEW ====================
@@ -331,6 +360,9 @@ function switchProjectTab(tabName) {
   qsa('.bottom-nav .nav-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
+  if (tabName === 'notes') {
+    requestAnimationFrame(() => sketchPad.fitSheetToViewport());
+  }
 }
 
 qsa('.bottom-nav .nav-item').forEach((btn) => {
@@ -364,8 +396,8 @@ async function openProject(projectId) {
   // Load sketch
   const hasGrid = proj.sketchHasGrid !== false;
   sketchPad.gridEnabled = hasGrid;
-  $('btn-toggle-grid').classList.toggle('active', hasGrid);
-  $('sketch-board-wrap').classList.toggle('has-grid', hasGrid);
+  qsa('.btn-grid-any').forEach((b) => b.classList.toggle('active', hasGrid));
+  $('sketch-sheet').classList.toggle('has-grid', hasGrid);
   await sketchPad.loadFromDataUrl(proj.sketchInkDataUrl || proj.sketchDataUrl || null);
 
   state.currentMedia = await getMediaByProject(projectId);
@@ -987,6 +1019,14 @@ qsa('.quick-tags .tag-chip').forEach((chip) => {
 
 let sketchSaveTimer = null;
 const sketchPad = new SketchPad($('sketch-canvas'), {
+  viewportEl: $('sketch-board-wrap'),
+  sheetEl: $('sketch-sheet'),
+  onZoomChange: (z) => {
+    const pct = `${Math.round(z * 100)}%`;
+    qsa('.sketch-zoom-val').forEach((el) => {
+      el.textContent = pct;
+    });
+  },
   onChange: () => {
     if (!state.currentProject) return;
     clearTimeout(sketchSaveTimer);
@@ -999,52 +1039,92 @@ const sketchPad = new SketchPad($('sketch-canvas'), {
   }
 });
 
+function syncToolButtons(toolName) {
+  sketchPad.tool = toolName;
+  qsa('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === toolName));
+}
+
 qsa('.tool-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    qsa('.tool-btn').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    sketchPad.tool = btn.dataset.tool;
-  });
+  btn.addEventListener('click', () => syncToolButtons(btn.dataset.tool));
 });
 
 qsa('.color-dot').forEach((dot) => {
   dot.addEventListener('click', () => {
-    qsa('.color-dot').forEach((d) => d.classList.remove('active'));
-    dot.classList.add('active');
-    sketchPad.color = dot.dataset.color;
-    if (sketchPad.tool === 'eraser') {
-      sketchPad.tool = 'pen';
-      qsa('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === 'pen'));
+    const chosen = dot.dataset.color;
+    qsa('.color-dot').forEach((d) => d.classList.toggle('active', d.dataset.color === chosen));
+    sketchPad.color = chosen;
+    if (sketchPad.tool === 'eraser' || sketchPad.tool === 'pan') {
+      syncToolButtons('pen');
     }
   });
 });
 
 qsa('.size-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    qsa('.size-btn').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    sketchPad.lineWidth = Number(btn.dataset.size) || 4;
+    const chosen = btn.dataset.size;
+    qsa('.size-btn').forEach((b) => b.classList.toggle('active', b.dataset.size === chosen));
+    sketchPad.lineWidth = Number(chosen) || 4;
   });
 });
 
-$('btn-sketch-undo').addEventListener('click', () => sketchPad.undo());
-$('btn-sketch-redo').addEventListener('click', () => sketchPad.redo());
-$('btn-sketch-clear').addEventListener('click', () => {
-  if (sketchPad.isBlank()) return;
-  if (window.confirm('Xóa toàn bộ nét vẽ trên sơ đồ?')) {
-    sketchPad.clear();
-  }
+qsa('.btn-zoom-in').forEach((btn) => {
+  btn.addEventListener('click', () => sketchPad.setZoom(sketchPad.zoom * 1.4));
+});
+qsa('.btn-zoom-out').forEach((btn) => {
+  btn.addEventListener('click', () => sketchPad.setZoom(sketchPad.zoom / 1.4));
+});
+qsa('.btn-zoom-reset').forEach((btn) => {
+  btn.addEventListener('click', () => sketchPad.resetZoom());
 });
 
-$('btn-toggle-grid').addEventListener('click', async () => {
-  sketchPad.gridEnabled = !sketchPad.gridEnabled;
-  $('btn-toggle-grid').classList.toggle('active', sketchPad.gridEnabled);
-  $('sketch-board-wrap').classList.toggle('has-grid', sketchPad.gridEnabled);
-  if (state.currentProject) {
-    state.currentProject.sketchHasGrid = sketchPad.gridEnabled;
-    state.currentProject.sketchDataUrl = sketchPad.exportFlatDataUrl('image/png');
-    await saveProject(state.currentProject);
-  }
+qsa('.btn-sketch-undo-any').forEach((btn) => {
+  btn.addEventListener('click', () => sketchPad.undo());
+});
+qsa('.btn-sketch-redo-any').forEach((btn) => {
+  btn.addEventListener('click', () => sketchPad.redo());
+});
+qsa('.btn-clear-any').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (sketchPad.isBlank()) return;
+    if (window.confirm('Xóa toàn bộ nét vẽ trên sơ đồ?')) {
+      sketchPad.clear();
+    }
+  });
+});
+
+qsa('.btn-grid-any').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    sketchPad.gridEnabled = !sketchPad.gridEnabled;
+    qsa('.btn-grid-any').forEach((b) => b.classList.toggle('active', sketchPad.gridEnabled));
+    $('sketch-sheet').classList.toggle('has-grid', sketchPad.gridEnabled);
+    if (state.currentProject) {
+      state.currentProject.sketchHasGrid = sketchPad.gridEnabled;
+      state.currentProject.sketchDataUrl = sketchPad.exportFlatDataUrl('image/png');
+      await saveProject(state.currentProject);
+    }
+  });
+});
+
+$('btn-sketch-fullscreen').addEventListener('click', () => {
+  const wrap = $('sketch-board-wrap');
+  wrap.classList.add('is-fullscreen');
+  $('sketch-full-stage').appendChild(wrap);
+  openModal('modal-sketch-full');
+  requestAnimationFrame(() => {
+    sketchPad.fitSheetToViewport();
+    sketchPad.resetZoom();
+  });
+});
+
+$('btn-sketch-exit-full').addEventListener('click', () => {
+  const wrap = $('sketch-board-wrap');
+  wrap.classList.remove('is-fullscreen');
+  $('sketch-inline-slot').appendChild(wrap);
+  closeModal('modal-sketch-full');
+  requestAnimationFrame(() => {
+    sketchPad.fitSheetToViewport();
+    sketchPad.resetZoom();
+  });
 });
 
 $('btn-save-sketch-photo').addEventListener('click', async () => {
@@ -1062,7 +1142,24 @@ $('btn-save-sketch-photo').addEventListener('click', async () => {
   showToast('Đã lưu sơ đồ vào thư viện ảnh của dự án');
 });
 
-// ==================== PDF EXPORT ====================
+// ==================== REPORT EXPORT (PDF / DOCX) ====================
+function syncExportFormatUI() {
+  const isDocx = state.exportFormat === 'docx';
+  qsa('.format-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.format === state.exportFormat);
+  });
+  $('btn-generate-pdf').textContent = isDocx ? 'Tạo báo cáo Word (.docx)' : 'Tạo báo cáo PDF';
+}
+
+qsa('.format-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.exportFormat = btn.dataset.format === 'docx' ? 'docx' : 'pdf';
+    $('pdf-result-box').classList.add('hidden');
+    $('pdf-progress-wrap').classList.add('hidden');
+    syncExportFormatUI();
+  });
+});
+
 function openPdfModal(subsetIds = null) {
   state.pdfSubsetIds = subsetIds;
   $('pdf-progress-wrap').classList.add('hidden');
@@ -1073,6 +1170,7 @@ function openPdfModal(subsetIds = null) {
     state.pdfBlobUrl = null;
   }
   state.pdfFile = null;
+  syncExportFormatUI();
   openModal('modal-pdf');
 }
 
@@ -1080,6 +1178,7 @@ $('btn-open-pdf').addEventListener('click', () => openPdfModal(null));
 
 $('btn-generate-pdf').addEventListener('click', async () => {
   if (!state.currentProject) return;
+  const isDocx = state.exportFormat === 'docx';
   $('btn-generate-pdf').disabled = true;
   $('pdf-progress-wrap').classList.remove('hidden');
   $('pdf-result-box').classList.add('hidden');
@@ -1093,38 +1192,46 @@ $('btn-generate-pdf').addEventListener('click', async () => {
       ? null
       : sketchPad.exportFlatDataUrl('image/png');
 
-    const mediaForPdf = state.pdfSubsetIds
+    const mediaForReport = state.pdfSubsetIds
       ? state.currentMedia.filter((m) => state.pdfSubsetIds.includes(m.id))
       : state.currentMedia;
 
-    const pdfBlob = await generateProjectPdf(
-      state.currentProject,
-      mediaForPdf,
-      {
-        includeCover: $('pdf-opt-cover').checked,
-        includeSketch: $('pdf-opt-sketch').checked,
-        includeVideos: $('pdf-opt-videos').checked,
-        photosPerPage: Number($('pdf-opt-layout').value) || 1
-      },
-      (progress, label) => {
-        $('pdf-progress-fill').style.width = `${Math.round(progress * 100)}%`;
-        $('pdf-progress-text').textContent = label || 'Đang xuất PDF...';
-      }
-    );
+    const opts = {
+      includeCover: $('pdf-opt-cover').checked,
+      includeSketch: $('pdf-opt-sketch').checked,
+      photosPerPage: Number($('pdf-opt-layout').value) || 1
+    };
+    const onProg = (progress, label) => {
+      $('pdf-progress-fill').style.width = `${Math.round(progress * 100)}%`;
+      $('pdf-progress-text').textContent = label || 'Đang xuất báo cáo...';
+    };
 
-    const fileName = `bao-cao-${sanitizeFilename(state.currentProject.name)}.pdf`;
-    state.pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+    const reportBlob = isDocx
+      ? await generateProjectDocx(state.currentProject, mediaForReport, opts, onProg)
+      : await generateProjectPdf(state.currentProject, mediaForReport, opts, onProg);
+
+    const ext = isDocx ? 'docx' : 'pdf';
+    const mime = isDocx
+      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : 'application/pdf';
+    const fileName = `bao-cao-${sanitizeFilename(state.currentProject.name)}.${ext}`;
+
+    state.pdfFile = new File([reportBlob], fileName, { type: mime });
     if (state.pdfBlobUrl) URL.revokeObjectURL(state.pdfBlobUrl);
-    state.pdfBlobUrl = URL.createObjectURL(pdfBlob);
+    state.pdfBlobUrl = URL.createObjectURL(reportBlob);
 
     const dl = $('btn-download-pdf');
     dl.href = state.pdfBlobUrl;
     dl.download = fileName;
+    dl.textContent = isDocx ? 'Tải xuống Word (.docx)' : 'Tải xuống PDF';
 
+    $('pdf-result-msg').textContent = isDocx
+      ? '✅ Đã tạo báo cáo Word (.docx) thành công!'
+      : '✅ Đã tạo báo cáo PDF thành công!';
     $('pdf-result-box').classList.remove('hidden');
-    showToast('Xuất PDF thành công!');
+    showToast(isDocx ? 'Xuất file Word (.docx) thành công!' : 'Xuất PDF thành công!');
   } catch (err) {
-    showToast(err.message || 'Lỗi khi tạo file PDF');
+    showToast(err.message || 'Lỗi khi tạo file báo cáo');
   } finally {
     $('btn-generate-pdf').disabled = false;
   }
@@ -1147,18 +1254,20 @@ $('btn-share-pdf').addEventListener('click', async () => {
 });
 
 // ==================== SETTINGS & HELP ====================
-$('btn-open-help').addEventListener('click', async () => {
-  openModal('modal-help');
-  if (navigator.storage && navigator.storage.estimate) {
-    try {
-      const est = await navigator.storage.estimate();
-      const usedMB = ((est.usage || 0) / (1024 * 1024)).toFixed(1);
-      const quotaMB = ((est.quota || 0) / (1024 * 1024)).toFixed(0);
-      $('storage-info').textContent = `Bộ nhớ đã dùng trên thiết bị: ${usedMB} MB (giới hạn ước tính ~${quotaMB} MB)`;
-    } catch {
-      $('storage-info').textContent = 'Dữ liệu lưu cục bộ trên trình duyệt iPhone (IndexedDB).';
+qsa('.btn-open-settings').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    openModal('modal-help');
+    if (navigator.storage && navigator.storage.estimate) {
+      try {
+        const est = await navigator.storage.estimate();
+        const usedMB = ((est.usage || 0) / (1024 * 1024)).toFixed(1);
+        const quotaMB = ((est.quota || 0) / (1024 * 1024)).toFixed(0);
+        $('storage-info').textContent = `Bộ nhớ đã dùng trên thiết bị: ${usedMB} MB (giới hạn ước tính ~${quotaMB} MB)`;
+      } catch {
+        $('storage-info').textContent = 'Dữ liệu lưu cục bộ trên trình duyệt iPhone (IndexedDB).';
+      }
     }
-  }
+  });
 });
 
 $('set-auto-share-photo').addEventListener('change', async (e) => {
@@ -1169,6 +1278,92 @@ $('set-auto-share-photo').addEventListener('change', async (e) => {
 $('set-auto-geocode').addEventListener('change', async (e) => {
   state.settings.autoGeocode = e.target.checked;
   await setSetting('autoGeocode', e.target.checked);
+});
+
+// ==================== BACKUP & RESTORE (JSON) ====================
+function setBackupStatus(msg, isError = false) {
+  const el = $('backup-status');
+  if (!msg) {
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = msg;
+  el.style.color = isError ? '#dc2626' : '';
+  el.classList.remove('hidden');
+}
+
+$('btn-backup-json').addEventListener('click', async () => {
+  const btn = $('btn-backup-json');
+  btn.disabled = true;
+  setBackupStatus('Đang chuẩn bị dữ liệu sao lưu...');
+  try {
+    await flushPendingProjectEdits();
+    const [projects, media, settings] = await Promise.all([
+      getAllProjects(),
+      getAllMedia(),
+      getAllSettings()
+    ]);
+    const backupFile = await createBackupFile(projects, media, settings, (msg) => setBackupStatus(msg));
+    await shareOrDownloadFiles(
+      [backupFile],
+      'Sao lưu dữ liệu Hiện Trường (.json)',
+      `Đã tạo file sao lưu (${projects.length} dự án, ${media.length} ảnh/video)`,
+      `Đã tải file sao lưu (${projects.length} dự án, ${media.length} ảnh/video)`
+    );
+    setBackupStatus(`✅ Đã sao lưu ${projects.length} dự án và ${media.length} ảnh/video.`);
+  } catch (err) {
+    setBackupStatus(err.message || 'Lỗi khi sao lưu dữ liệu.', true);
+    showToast('Sao lưu thất bại');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('btn-restore-json').addEventListener('click', () => {
+  $('input-restore-json').click();
+});
+
+$('input-restore-json').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+
+  const mode = $('restore-mode').value;
+  if (
+    mode === 'replace' &&
+    !window.confirm('Thao tác này sẽ XÓA TOÀN BỘ dữ liệu hiện có trên máy và thay bằng file sao lưu. Tiếp tục?')
+  ) {
+    return;
+  }
+
+  const btn = $('btn-restore-json');
+  btn.disabled = true;
+  setBackupStatus('Đang đọc file sao lưu...');
+
+  try {
+    const jsonText = await file.text();
+    const parsed = parseBackupJsonText(jsonText, (msg) => setBackupStatus(msg));
+    setBackupStatus('Đang ghi vào bộ nhớ thiết bị...');
+    await importBackupRecords(parsed, mode);
+
+    state.settings.autoSharePhoto = await getSetting('autoSharePhoto', true);
+    state.settings.autoGeocode = await getSetting('autoGeocode', true);
+    $('set-auto-share-photo').checked = state.settings.autoSharePhoto;
+    $('set-auto-geocode').checked = state.settings.autoGeocode;
+
+    state.currentProject = null;
+    switchMainView('projects');
+    await loadProjectsView();
+
+    const okMsg = `✅ Đã khôi phục ${parsed.projects.length} dự án và ${parsed.media.length} ảnh/video.`;
+    setBackupStatus(okMsg);
+    showToast('Khôi phục dữ liệu thành công!');
+  } catch (err) {
+    setBackupStatus(err.message || 'Không thể khôi phục từ file này.', true);
+    showToast('Lỗi khi khôi phục dữ liệu');
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // ==================== INIT ====================

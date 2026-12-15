@@ -315,6 +315,23 @@ html, body {
   flex: 1;
   min-width: 0;
 }
+.project-delete-btn {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: var(--danger);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.project-delete-btn:active {
+  background: #fee2e2;
+  transform: scale(0.95);
+}
 .project-card-title {
   margin: 0;
   font-size: 16px;
@@ -697,16 +714,35 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   border-color: var(--primary);
 }
 
-.sketch-board-wrap {
+.sketch-inline-slot {
   width: 100%;
   aspect-ratio: 10 / 7;
+}
+.sketch-board-wrap {
+  width: 100%;
+  height: 100%;
   border: 1.5px solid #94a3b8;
   border-radius: 10px;
   overflow: hidden;
-  background-color: #ffffff;
+  background-color: #1e293b;
+  position: relative;
   touch-action: none;
 }
-.sketch-board-wrap.has-grid {
+.sketch-board-wrap.is-fullscreen {
+  border: none;
+  border-radius: 0;
+  background-color: #0f172a;
+}
+.sketch-sheet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  background-color: #ffffff;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  will-change: transform;
+}
+.sketch-sheet.has-grid {
   background-image:
     linear-gradient(to right, #e2e8f0 1px, transparent 1px),
     linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
@@ -718,6 +754,120 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   display: block;
   touch-action: none;
   cursor: crosshair;
+}
+
+/* Fullscreen Sketch Floating Translucent Controls */
+.sketch-full-shell {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  background: #0f172a;
+  overflow: hidden;
+}
+.sketch-full-stage {
+  position: absolute;
+  inset: 0;
+}
+.sketch-float-top {
+  position: absolute;
+  top: calc(var(--safe-top) + 10px);
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 20;
+}
+.sketch-float-top > * { pointer-events: auto; }
+.glass-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(15, 23, 42, 0.68);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  padding: 4px;
+}
+.glass-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 23, 42, 0.68);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f8fafc;
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.glass-group .glass-btn {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: transparent;
+  padding: 5px 8px;
+}
+.glass-btn.active {
+  background: rgba(37, 99, 235, 0.85);
+  border-color: rgba(147, 197, 253, 0.5);
+  color: #fff;
+}
+.glass-btn.danger-glass { color: #fca5a5; }
+
+.sketch-float-bottom {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(var(--safe-bottom) + 10px);
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 20;
+}
+.glass-tool-strip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.glass-tool {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.glass-tool.active {
+  background: rgba(37, 99, 235, 0.9);
+  border-color: rgba(147, 197, 253, 0.55);
+  color: #fff;
+}
+.glass-style-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.glass-size {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+}
+.glass-size.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
 }
 .sketch-hint {
   margin: 8px 0 0;
@@ -1017,7 +1167,28 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   outline: none;
 }
 
-/* PDF & Help */
+/* PDF / DOCX Report & Help */
+.format-pills {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.format-btn {
+  border: 1.5px solid #cbd5e1;
+  background: var(--surface-alt);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.format-btn.active {
+  border-color: var(--primary);
+  background: #eff6ff;
+  color: var(--primary-dark);
+}
 .pdf-desc { margin: 0 0 10px; font-size: 14px; color: #334155; }
 .progress-wrap { margin-top: 14px; }
 .progress-bar {
@@ -1052,6 +1223,39 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 8px 12px;
+}
+.backup-box {
+  margin-top: 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+.backup-box h4 { margin: 0 0 6px !important; }
+.backup-desc {
+  margin: 0 0 10px !important;
+  font-size: 12.5px !important;
+  color: var(--text-muted) !important;
+}
+.restore-row {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.restore-row select {
+  width: 100%;
+  font-size: 14px;
+  padding: 9px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #fff;
+}
+.backup-status {
+  margin: 8px 0 0 !important;
+  font-size: 12.5px !important;
+  font-weight: 600;
+  color: var(--primary-dark) !important;
 }
 .storage-info {
   margin-top: 12px;

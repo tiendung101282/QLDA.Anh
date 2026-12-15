@@ -170,3 +170,41 @@ export async function setSetting(key, value) {
   tx.objectStore('settings').put({ key, value });
   await txDone(tx);
 }
+
+// Backup / Restore helpers
+export async function getAllMedia() {
+  const db = await openDB();
+  const tx = db.transaction('media', 'readonly');
+  return reqPromise(tx.objectStore('media').getAll());
+}
+
+export async function getAllSettings() {
+  const db = await openDB();
+  const tx = db.transaction('settings', 'readonly');
+  return reqPromise(tx.objectStore('settings').getAll());
+}
+
+export async function importBackupRecords({ projects = [], media = [], settings = [] }, mode = 'merge') {
+  const db = await openDB();
+  const tx = db.transaction(['projects', 'media', 'settings'], 'readwrite');
+  const pStore = tx.objectStore('projects');
+  const mStore = tx.objectStore('media');
+  const sStore = tx.objectStore('settings');
+
+  if (mode === 'replace') {
+    pStore.clear();
+    mStore.clear();
+  }
+
+  for (const p of projects) {
+    if (p && p.id) pStore.put(p);
+  }
+  for (const m of media) {
+    if (m && m.id && m.projectId) mStore.put(m);
+  }
+  for (const s of settings) {
+    if (s && s.key !== undefined) sStore.put(s);
+  }
+
+  await txDone(tx);
+}

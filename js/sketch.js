@@ -2,31 +2,60 @@ export class SketchPad {
   constructor(canvasEl, options = {}) {
     this.canvas = canvasEl;
     this.ctx = canvasEl.getContext('2d', { willReadFrequently: true });
+    this.viewportEl = options.viewportEl || canvasEl.parentElement;
+    this.sheetEl = options.sheetEl || canvasEl;
+
     this.width = 1200;
     this.height = 840;
     this.canvas.width = this.width;
     this.canvas.height = this.height;
 
-    this.tool = 'pen'; // pen | line | rect | arrow | text | eraser
+    this.tool = 'pen'; // pen | line | rect | arrow | text | eraser | pan
     this.color = '#111827';
     this.lineWidth = 4;
     this.gridEnabled = true;
+
+    // Zoom & pan state
+    this.zoom = 1;
+    this.minZoom = 1;
+    this.maxZoom = 5;
+    this.panX = 0;
+    this.panY = 0;
+    this.baseOffsetX = 0;
+    this.baseOffsetY = 0;
+    this.sheetW = 0;
+    this.sheetH = 0;
 
     this.history = [];
     this.historyIndex = -1;
     this.maxHistory = 25;
 
+    this.activePointers = new Map();
     this.isDrawing = false;
+    this.isPanning = false;
+    this.isPinching = false;
     this.startX = 0;
     this.startY = 0;
     this.lastX = 0;
     this.lastY = 0;
+    this.panLastClientX = 0;
+    this.panLastClientY = 0;
+    this.pinchStartDist = 0;
+    this.pinchStartZoom = 1;
+    this.pinchStartPanX = 0;
+    this.pinchStartPanY = 0;
+    this.pinchStartMidX = 0;
+    this.pinchStartMidY = 0;
     this.snapshotBeforeStroke = null;
+    this.snapshotBeforePinch = null;
+
     this.onChange = options.onChange || (() => {});
+    this.onZoomChange = options.onZoomChange || (() => {});
     this.onTextRequest = options.onTextRequest || null;
 
     this._bindEvents();
     this.pushHistory();
+    this.fitSheetToViewport();
   }
 
   _getCoords(e) {
@@ -39,11 +68,102 @@ export class SketchPad {
     };
   }
 
+  fitSheetToViewport() {
+    if (!this.viewportEl || !this.sheetEl) return;
+    const vw = this.viewportEl.clientWidth;
+    const vh = this.viewportEl.clientHeight;
+    if (vw <= 0 || vh <= 0) return;
+
+    const sheetW = Math.min(vw, vh * (this.width / this.height));
+    const sheetH = sheetW * (this.height / this.width);
+    this.sheetW = sheetW;
+    this.sheetH = sheetH;
+    this.sheetEl.style.width = `${sheetW}px`;
+    this.sheetEl.style.height = `${sheetH}px`;
+
+    this.baseOffsetX = (vw - sheetW) / 2;
+    this.baseOffsetY = (vh - sheetH) / 2;
+    this._applyTransform();
+  }
+
+  _clampPan() {
+    if (!this.viewportEl || this.sheetW <= 0) return;
+    if (this.zoom <= 1.001) {
+      this.panX = 0;
+      this.panY = 0;
+      return;
+    }
+    const vw = this.viewportEl.clientWidth;
+    const vh = this.viewportEl.clientHeight;
+    const scaledW = this.sheetW * this.zoom;
+    const scaledH = this.sheetH * this.zoom;
+    const margin = 48;
+
+    const minX = vw - this.baseOffsetX - scaledW - margin;
+    const maxX = -this.baseOffsetX + margin;
+    const minY = vh - this.baseOffsetY - scaledH - margin;
+    const maxY = -this.baseOffsetY + margin;
+
+    this.panX = Math.max(Math.min(this.panX, maxX), minX);
+    this.panY = Math.max(Math.min(this.panY, maxY), minY);
+  }
+
+  _applyTransform() {
+    this._clampPan();
+    const tx = this.baseOffsetX + this.panX;
+    const ty = this.baseOffsetY + this.panY;
+    this.sheetEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${this.zoom})`;
+    this.onZoomChange(this.zoom);
+  }
+
+  setZoom(newZoom, focusClientX = null, focusClientY = null) {
+    const clamped = Math.max(this.minZoom, Math.min(this.maxZoom, newZoom));
+    if (clamped <= 1.02) {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+      this._applyTransform();
+      return;
+    }
+
+    const rect = this.viewportEl.getBoundingClientRect();
+    const fx = (focusClientX !== null ? focusClientX : rect.left + rect.width / 2) - rect.left;
+    const fy = (focusClientY !== null ? focusClientY : rect.top + rect.height / 2) - rect.top;
+
+    const localX = (fx - (this.baseOffsetX + this.panX)) / this.zoom;
+    const localY = (fy - (this.baseOffsetY + this.panY)) / this.zoom;
+
+    this.zoom = clamped;
+    this.panX = fx - this.baseOffsetX - localX * this.zoom;
+    this.panY = fy - this.baseOffsetY - localY * this.zoom;
+    this._applyTransform();
+  }
+
+  resetZoom() {
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this._applyTransform();
+  }
+
   _bindEvents() {
-    this.canvas.addEventListener('pointerdown', (e) => this._onDown(e));
-    this.canvas.addEventListener('pointermove', (e) => this._onMove(e));
+    const target = this.viewportEl;
+    target.addEventListener('pointerdown', (e) => this._onDown(e));
+    window.addEventListener('pointermove', (e) => this._onMove(e));
     window.addEventListener('pointerup', (e) => this._onUp(e));
     window.addEventListener('pointercancel', (e) => this._onUp(e));
+    target.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.ctrlKey || e.metaKey || this.zoom > 1 || Math.abs(e.deltaY) > 0) {
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.15 : 0.87;
+          this.setZoom(this.zoom * factor, e.clientX, e.clientY);
+        }
+      },
+      { passive: false }
+    );
+    window.addEventListener('resize', () => this.fitSheetToViewport());
   }
 
   _setupStroke(ctx) {
@@ -61,16 +181,58 @@ export class SketchPad {
     }
   }
 
+  _getTwoPointers() {
+    const arr = Array.from(this.activePointers.values());
+    const p1 = arr[0];
+    const p2 = arr[1];
+    const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
+    const midX = (p1.clientX + p2.clientX) / 2;
+    const midY = (p1.clientY + p2.clientY) / 2;
+    return { dist, midX, midY };
+  }
+
   async _onDown(e) {
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     try {
-      this.canvas.setPointerCapture(e.pointerId);
+      this.viewportEl.setPointerCapture(e.pointerId);
     } catch {}
+
+    this.activePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+    // Second finger starts pinch-zoom + 2-finger pan
+    if (this.activePointers.size >= 2) {
+      if (this.isDrawing && this.snapshotBeforePinch) {
+        this.ctx.putImageData(this.snapshotBeforePinch, 0, 0);
+        this.ctx.globalCompositeOperation = 'source-over';
+      }
+      this.isDrawing = false;
+      this.isPanning = false;
+      this.snapshotBeforeStroke = null;
+      this.snapshotBeforePinch = null;
+
+      this.isPinching = true;
+      const { dist, midX, midY } = this._getTwoPointers();
+      this.pinchStartDist = Math.max(10, dist);
+      this.pinchStartZoom = this.zoom;
+      this.pinchStartPanX = this.panX;
+      this.pinchStartPanY = this.panY;
+      this.pinchStartMidX = midX;
+      this.pinchStartMidY = midY;
+      return;
+    }
+
+    if (this.tool === 'pan') {
+      this.isPanning = true;
+      this.panLastClientX = e.clientX;
+      this.panLastClientY = e.clientY;
+      return;
+    }
 
     const { x, y } = this._getCoords(e);
 
     if (this.tool === 'text') {
+      this.activePointers.delete(e.pointerId);
       let label = '';
       if (this.onTextRequest) {
         label = await this.onTextRequest();
@@ -85,6 +247,8 @@ export class SketchPad {
       return;
     }
 
+    // Save clean snapshot in case 2nd finger arrives milliseconds later to pinch-zoom
+    this.snapshotBeforePinch = this.ctx.getImageData(0, 0, this.width, this.height);
     this.isDrawing = true;
     this.startX = x;
     this.startY = y;
@@ -92,7 +256,7 @@ export class SketchPad {
     this.lastY = y;
 
     if (this.tool === 'line' || this.tool === 'rect' || this.tool === 'arrow') {
-      this.snapshotBeforeStroke = this.ctx.getImageData(0, 0, this.width, this.height);
+      this.snapshotBeforeStroke = this.snapshotBeforePinch;
     } else {
       this._setupStroke(this.ctx);
       this.ctx.beginPath();
@@ -107,6 +271,49 @@ export class SketchPad {
   }
 
   _onMove(e) {
+    if (!this.activePointers.has(e.pointerId)) return;
+    this.activePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+    if (this.isPinching && this.activePointers.size >= 2) {
+      e.preventDefault();
+      const { dist, midX, midY } = this._getTwoPointers();
+      const newZoom = Math.max(
+        this.minZoom,
+        Math.min(this.maxZoom, this.pinchStartZoom * (dist / this.pinchStartDist))
+      );
+
+      const rect = this.viewportEl.getBoundingClientRect();
+      const startFx = this.pinchStartMidX - rect.left;
+      const startFy = this.pinchStartMidY - rect.top;
+      const curFx = midX - rect.left;
+      const curFy = midY - rect.top;
+
+      const localX = (startFx - (this.baseOffsetX + this.pinchStartPanX)) / this.pinchStartZoom;
+      const localY = (startFy - (this.baseOffsetY + this.pinchStartPanY)) / this.pinchStartZoom;
+
+      this.zoom = newZoom;
+      if (this.zoom <= 1.02) {
+        this.zoom = 1;
+        this.panX = 0;
+        this.panY = 0;
+      } else {
+        this.panX = curFx - this.baseOffsetX - localX * this.zoom;
+        this.panY = curFy - this.baseOffsetY - localY * this.zoom;
+      }
+      this._applyTransform();
+      return;
+    }
+
+    if (this.isPanning) {
+      e.preventDefault();
+      this.panX += e.clientX - this.panLastClientX;
+      this.panY += e.clientY - this.panLastClientY;
+      this.panLastClientX = e.clientX;
+      this.panLastClientY = e.clientY;
+      this._applyTransform();
+      return;
+    }
+
     if (!this.isDrawing) return;
     e.preventDefault();
     const { x, y } = this._getCoords(e);
@@ -129,10 +336,28 @@ export class SketchPad {
   }
 
   _onUp(e) {
+    if (!this.activePointers.has(e.pointerId)) return;
+    this.activePointers.delete(e.pointerId);
+
+    if (this.isPinching) {
+      if (this.activePointers.size < 2) {
+        this.isPinching = false;
+      }
+      return;
+    }
+
+    if (this.isPanning) {
+      if (this.activePointers.size === 0) {
+        this.isPanning = false;
+      }
+      return;
+    }
+
     if (!this.isDrawing) return;
     this.isDrawing = false;
     this.ctx.globalCompositeOperation = 'source-over';
     this.snapshotBeforeStroke = null;
+    this.snapshotBeforePinch = null;
     this.pushHistory();
     this.onChange();
   }
@@ -181,7 +406,6 @@ export class SketchPad {
     const boxW = metrics.width + padX * 2;
     const boxH = fontSize + padY * 2;
 
-    // Subtle white pill behind label for legibility
     this.ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
     this.ctx.fillRect(x - padX, y - fontSize / 2 - padY, boxW, boxH);
     this.ctx.strokeStyle = this.color;
@@ -244,17 +468,11 @@ export class SketchPad {
     return true;
   }
 
-  /**
-   * Export transparent ink layer (for lossless reload without baking the grid into ink)
-   */
   exportInkDataUrl() {
     if (this.isBlank()) return null;
     return this.canvas.toDataURL('image/png');
   }
 
-  /**
-   * Export flattened white-background image (with grid if enabled) for PDF & Photo snapshot
-   */
   exportFlatDataUrl(mime = 'image/png', quality = 0.92) {
     if (this.isBlank()) return null;
     const out = document.createElement('canvas');
@@ -279,7 +497,6 @@ export class SketchPad {
       }
       octx.stroke();
 
-      // Major 5-unit grid lines
       octx.strokeStyle = '#cbd5e1';
       octx.beginPath();
       for (let x = step * 5; x < this.width; x += step * 5) {
@@ -313,5 +530,6 @@ export class SketchPad {
     this.history = [];
     this.historyIndex = -1;
     this.pushHistory();
+    this.resetZoom();
   }
 }
