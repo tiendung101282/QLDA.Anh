@@ -1,0 +1,26 @@
+{
+  "name": "Hiện Trường - Quản lý Ảnh & Dự án",
+  "short_name": "Hiện Trường",
+  "description": "Chụp ảnh, quay video hiện trường theo dự án với tọa độ GPS, ghi chú, vẽ sơ đồ nhà đất và xuất PDF.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

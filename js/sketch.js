@@ -1,0 +1,317 @@
+export class SketchPad {
+  constructor(canvasEl, options = {}) {
+    this.canvas = canvasEl;
+    this.ctx = canvasEl.getContext('2d', { willReadFrequently: true });
+    this.width = 1200;
+    this.height = 840;
+    this.canvas.width = this.width;
+    this.canvas.height = this.height;
+
+    this.tool = 'pen'; // pen | line | rect | arrow | text | eraser
+    this.color = '#111827';
+    this.lineWidth = 4;
+    this.gridEnabled = true;
+
+    this.history = [];
+    this.historyIndex = -1;
+    this.maxHistory = 25;
+
+    this.isDrawing = false;
+    this.startX = 0;
+    this.startY = 0;
+    this.lastX = 0;
+    this.lastY = 0;
+    this.snapshotBeforeStroke = null;
+    this.onChange = options.onChange || (() => {});
+    this.onTextRequest = options.onTextRequest || null;
+
+    this._bindEvents();
+    this.pushHistory();
+  }
+
+  _getCoords(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    const scaleX = this.width / rect.width;
+    const scaleY = this.height / rect.height;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY
+    };
+  }
+
+  _bindEvents() {
+    this.canvas.addEventListener('pointerdown', (e) => this._onDown(e));
+    this.canvas.addEventListener('pointermove', (e) => this._onMove(e));
+    window.addEventListener('pointerup', (e) => this._onUp(e));
+    window.addEventListener('pointercancel', (e) => this._onUp(e));
+  }
+
+  _setupStroke(ctx) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (this.tool === 'eraser') {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineWidth = Math.max(18, this.lineWidth * 4);
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.lineWidth = this.lineWidth;
+      ctx.strokeStyle = this.color;
+      ctx.fillStyle = this.color;
+    }
+  }
+
+  async _onDown(e) {
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {}
+
+    const { x, y } = this._getCoords(e);
+
+    if (this.tool === 'text') {
+      let label = '';
+      if (this.onTextRequest) {
+        label = await this.onTextRequest();
+      } else {
+        label = window.prompt('Nhập ghi chú trên sơ đồ (VD: 5m x 20m, Đường 6m):') || '';
+      }
+      if (label && label.trim()) {
+        this._drawTextLabel(label.trim(), x, y);
+        this.pushHistory();
+        this.onChange();
+      }
+      return;
+    }
+
+    this.isDrawing = true;
+    this.startX = x;
+    this.startY = y;
+    this.lastX = x;
+    this.lastY = y;
+
+    if (this.tool === 'line' || this.tool === 'rect' || this.tool === 'arrow') {
+      this.snapshotBeforeStroke = this.ctx.getImageData(0, 0, this.width, this.height);
+    } else {
+      this._setupStroke(this.ctx);
+      this.ctx.beginPath();
+      this.ctx.arc(x, y, this.ctx.lineWidth / 2, 0, Math.PI * 2);
+      if (this.tool === 'eraser') {
+        this.ctx.fillStyle = 'rgba(0,0,0,1)';
+      }
+      this.ctx.fill();
+      this.ctx.beginPath();
+      this.ctx.moveTo(x, y);
+    }
+  }
+
+  _onMove(e) {
+    if (!this.isDrawing) return;
+    e.preventDefault();
+    const { x, y } = this._getCoords(e);
+
+    if (this.tool === 'pen' || this.tool === 'eraser') {
+      this._setupStroke(this.ctx);
+      const midX = (this.lastX + x) / 2;
+      const midY = (this.lastY + y) / 2;
+      this.ctx.beginPath();
+      this.ctx.moveTo(this.lastX, this.lastY);
+      this.ctx.quadraticCurveTo(this.lastX, this.lastY, midX, midY);
+      this.ctx.lineTo(x, y);
+      this.ctx.stroke();
+      this.lastX = x;
+      this.lastY = y;
+    } else if (this.snapshotBeforeStroke) {
+      this.ctx.putImageData(this.snapshotBeforeStroke, 0, 0);
+      this._drawShape(this.ctx, this.tool, this.startX, this.startY, x, y);
+    }
+  }
+
+  _onUp(e) {
+    if (!this.isDrawing) return;
+    this.isDrawing = false;
+    this.ctx.globalCompositeOperation = 'source-over';
+    this.snapshotBeforeStroke = null;
+    this.pushHistory();
+    this.onChange();
+  }
+
+  _drawShape(ctx, type, x1, y1, x2, y2) {
+    ctx.save();
+    this._setupStroke(ctx);
+    ctx.beginPath();
+    if (type === 'line') {
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    } else if (type === 'rect') {
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    } else if (type === 'arrow') {
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      const headLen = Math.max(16, this.lineWidth * 3.5);
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(
+        x2 - headLen * Math.cos(angle - Math.PI / 6),
+        y2 - headLen * Math.sin(angle - Math.PI / 6)
+      );
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(
+        x2 - headLen * Math.cos(angle + Math.PI / 6),
+        y2 - headLen * Math.sin(angle + Math.PI / 6)
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawTextLabel(text, x, y) {
+    this.ctx.save();
+    this.ctx.globalCompositeOperation = 'source-over';
+    const fontSize = Math.max(24, this.lineWidth * 4 + 14);
+    this.ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const metrics = this.ctx.measureText(text);
+    const padX = 10;
+    const padY = 6;
+    const boxW = metrics.width + padX * 2;
+    const boxH = fontSize + padY * 2;
+
+    // Subtle white pill behind label for legibility
+    this.ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    this.ctx.fillRect(x - padX, y - fontSize / 2 - padY, boxW, boxH);
+    this.ctx.strokeStyle = this.color;
+    this.ctx.lineWidth = 1.5;
+    this.ctx.strokeRect(x - padX, y - fontSize / 2 - padY, boxW, boxH);
+
+    this.ctx.fillStyle = this.color;
+    this.ctx.textBaseline = 'middle';
+    this.ctx.fillText(text, x, y);
+    this.ctx.restore();
+  }
+
+  pushHistory() {
+    const snap = this.ctx.getImageData(0, 0, this.width, this.height);
+    if (this.historyIndex < this.history.length - 1) {
+      this.history = this.history.slice(0, this.historyIndex + 1);
+    }
+    this.history.push(snap);
+    if (this.history.length > this.maxHistory) {
+      this.history.shift();
+    }
+    this.historyIndex = this.history.length - 1;
+  }
+
+  canUndo() {
+    return this.historyIndex > 0;
+  }
+
+  canRedo() {
+    return this.historyIndex < this.history.length - 1;
+  }
+
+  undo() {
+    if (!this.canUndo()) return false;
+    this.historyIndex -= 1;
+    this.ctx.putImageData(this.history[this.historyIndex], 0, 0);
+    this.onChange();
+    return true;
+  }
+
+  redo() {
+    if (!this.canRedo()) return false;
+    this.historyIndex += 1;
+    this.ctx.putImageData(this.history[this.historyIndex], 0, 0);
+    this.onChange();
+    return true;
+  }
+
+  clear(notify = true) {
+    this.ctx.clearRect(0, 0, this.width, this.height);
+    this.pushHistory();
+    if (notify) this.onChange();
+  }
+
+  isBlank() {
+    const data = this.ctx.getImageData(0, 0, this.width, this.height).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] !== 0) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Export transparent ink layer (for lossless reload without baking the grid into ink)
+   */
+  exportInkDataUrl() {
+    if (this.isBlank()) return null;
+    return this.canvas.toDataURL('image/png');
+  }
+
+  /**
+   * Export flattened white-background image (with grid if enabled) for PDF & Photo snapshot
+   */
+  exportFlatDataUrl(mime = 'image/png', quality = 0.92) {
+    if (this.isBlank()) return null;
+    const out = document.createElement('canvas');
+    out.width = this.width;
+    out.height = this.height;
+    const octx = out.getContext('2d');
+    octx.fillStyle = '#ffffff';
+    octx.fillRect(0, 0, this.width, this.height);
+
+    if (this.gridEnabled) {
+      const step = 40;
+      octx.strokeStyle = '#e2e8f0';
+      octx.lineWidth = 1;
+      octx.beginPath();
+      for (let x = step; x < this.width; x += step) {
+        octx.moveTo(x, 0);
+        octx.lineTo(x, this.height);
+      }
+      for (let y = step; y < this.height; y += step) {
+        octx.moveTo(0, y);
+        octx.lineTo(this.width, y);
+      }
+      octx.stroke();
+
+      // Major 5-unit grid lines
+      octx.strokeStyle = '#cbd5e1';
+      octx.beginPath();
+      for (let x = step * 5; x < this.width; x += step * 5) {
+        octx.moveTo(x, 0);
+        octx.lineTo(x, this.height);
+      }
+      for (let y = step * 5; y < this.height; y += step * 5) {
+        octx.moveTo(0, y);
+        octx.lineTo(this.width, y);
+      }
+      octx.stroke();
+    }
+
+    octx.drawImage(this.canvas, 0, 0);
+    return out.toDataURL(mime, quality);
+  }
+
+  async loadFromDataUrl(dataUrl) {
+    this.ctx.clearRect(0, 0, this.width, this.height);
+    if (dataUrl) {
+      await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          this.ctx.drawImage(img, 0, 0, this.width, this.height);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = dataUrl;
+      });
+    }
+    this.history = [];
+    this.historyIndex = -1;
+    this.pushHistory();
+  }
+}

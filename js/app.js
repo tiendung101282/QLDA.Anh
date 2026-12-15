@@ -1,0 +1,1149 @@
+import {
+  uid,
+  getAllProjects,
+  getProject,
+  saveProject,
+  deleteProject,
+  getMediaByProject,
+  getMediaCountsByProject,
+  saveMedia,
+  updateMedia,
+  deleteMedia,
+  getSetting,
+  setSetting
+} from './db.js';
+import { GPSManager } from './gps.js';
+import { SketchPad } from './sketch.js';
+import { processCapturedFile, LiveCameraController } from './camera.js';
+import { generateProjectPdf } from './pdf.js';
+
+const gps = new GPSManager();
+
+const state = {
+  projects: [],
+  mediaCounts: {},
+  currentProject: null,
+  currentMedia: [],
+  mediaFilter: 'all',
+  selectMode: false,
+  selectedIds: new Set(),
+  activeViewerItem: null,
+  activeViewerUrl: null,
+  pdfBlobUrl: null,
+  pdfFile: null,
+  pdfSubsetIds: null,
+  settings: {
+    autoSharePhoto: true,
+    autoGeocode: true
+  },
+  camMode: 'photo', // photo | video
+  isRecording: false,
+  recStartAt: 0,
+  recTimerId: null
+};
+
+// DOM helpers
+const $ = (id) => document.getElementById(id);
+const qsa = (sel) => Array.from(document.querySelectorAll(sel));
+
+let toastTimer = null;
+function showToast(msg, duration = 3000) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), duration);
+}
+
+function formatDateShort(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatDuration(sec) {
+  if (!sec || !Number.isFinite(sec)) return '0:00';
+  const s = Math.round(sec);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function sanitizeFilename(name) {
+  return (name || 'du-an')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase() || 'du-an';
+}
+
+// Modals
+function openModal(id) {
+  $(id).classList.remove('hidden');
+}
+function closeModal(id) {
+  $(id).classList.add('hidden');
+  if (id === 'modal-media') {
+    const vid = $('viewer-video');
+    vid.pause();
+    vid.removeAttribute('src');
+    if (state.activeViewerUrl) {
+      URL.revokeObjectURL(state.activeViewerUrl);
+      state.activeViewerUrl = null;
+    }
+    state.activeViewerItem = null;
+  }
+  if (id === 'modal-live-cam') {
+    stopLiveCamera();
+  }
+}
+
+qsa('[data-close]').forEach((el) => {
+  el.addEventListener('click', () => closeModal(el.dataset.close));
+});
+
+// ==================== GPS UI SYNC ====================
+gps.onChange(({ status, position, errorMsg }) => {
+  const globalPill = $('gps-global-pill');
+  const dot = $('gps-dot');
+  const liveText = $('gps-live-text');
+  const capGps = $('cap-gps-text');
+  const camHudGps = $('cam-hud-gps');
+
+  if (status === 'ready' && position) {
+    const formatted = GPSManager.formatCoords(position.lat, position.lng, position.accuracy);
+    globalPill.textContent = `GPS: ${formatted}`;
+    dot.className = 'status-dot ready';
+    liveText.textContent = formatted;
+    capGps.textContent = formatted;
+    camHudGps.textContent = `GPS: ${formatted}`;
+  } else if (status === 'locating') {
+    globalPill.textContent = 'Đang dò tín hiệu GPS...';
+    dot.className = 'status-dot';
+    liveText.textContent = position
+      ? GPSManager.formatCoords(position.lat, position.lng, position.accuracy)
+      : 'Đang lấy tọa độ GPS...';
+  } else if (status === 'error' || status === 'unsupported') {
+    globalPill.textContent = errorMsg || 'Không có GPS';
+    dot.className = 'status-dot error';
+    liveText.textContent = errorMsg || 'Không lấy được GPS';
+    capGps.textContent = errorMsg || 'Chưa có tọa độ';
+    camHudGps.textContent = errorMsg || 'Không có GPS';
+  }
+});
+
+// ==================== PROJECT LIST ====================
+async function loadProjectsView() {
+  state.projects = await getAllProjects();
+  state.mediaCounts = await getMediaCountsByProject();
+  renderProjectsList();
+}
+
+function renderProjectsList() {
+  const query = ($('input-search-projects').value || '').trim().toLowerCase();
+  const filtered = state.projects.filter((p) => {
+    if (!query) return true;
+    return (
+      (p.name || '').toLowerCase().includes(query) ||
+      (p.location || '').toLowerCase().includes(query)
+    );
+  });
+
+  const listEl = $('projects-list');
+  const emptyEl = $('projects-empty');
+  listEl.innerHTML = '';
+
+  if (filtered.length === 0) {
+    emptyEl.classList.remove('hidden');
+    return;
+  }
+  emptyEl.classList.add('hidden');
+
+  for (const p of filtered) {
+    const counts = state.mediaCounts[p.id] || { total: 0, images: 0, videos: 0, coverThumb: null };
+    const card = document.createElement('article');
+    card.className = 'project-card';
+    card.addEventListener('click', () => openProject(p.id));
+
+    const thumb = document.createElement('div');
+    thumb.className = 'project-thumb';
+    if (counts.coverThumb) {
+      const img = document.createElement('img');
+      img.src = counts.coverThumb;
+      img.alt = p.name;
+      thumb.appendChild(img);
+    } else if (p.sketchDataUrl) {
+      const img = document.createElement('img');
+      img.src = p.sketchDataUrl;
+      img.alt = 'Sơ đồ';
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = '🏗️';
+    }
+
+    const info = document.createElement('div');
+    info.className = 'project-card-info';
+
+    const title = document.createElement('h3');
+    title.className = 'project-card-title';
+    title.textContent = p.name;
+
+    const loc = document.createElement('p');
+    loc.className = 'project-card-meta';
+    loc.textContent = p.location || 'Chưa cập nhật địa điểm';
+
+    const badges = document.createElement('div');
+    badges.className = 'project-card-badges';
+
+    const b1 = document.createElement('span');
+    b1.className = 'badge';
+    b1.textContent = `${counts.images} ảnh • ${counts.videos} video`;
+    badges.appendChild(b1);
+
+    if (typeof p.lat === 'number' && typeof p.lng === 'number') {
+      const b2 = document.createElement('span');
+      b2.className = 'badge gray';
+      b2.textContent = `📍 ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`;
+      badges.appendChild(b2);
+    }
+
+    const b3 = document.createElement('span');
+    b3.className = 'badge gray';
+    b3.textContent = formatDateShort(p.updatedAt);
+    badges.appendChild(b3);
+
+    info.append(title, loc, badges);
+    card.append(thumb, info);
+    listEl.appendChild(card);
+  }
+}
+
+$('input-search-projects').addEventListener('input', renderProjectsList);
+
+// ==================== CREATE / EDIT PROJECT MODAL ====================
+async function openProjectForm(existing = null) {
+  $('modal-project-title').textContent = existing ? 'Sửa thông tin dự án' : 'Tạo dự án mới';
+  $('proj-form-id').value = existing ? existing.id : '';
+  $('proj-form-name').value = existing ? existing.name : '';
+  $('proj-form-location').value = existing ? existing.location || '' : '';
+  $('proj-form-lat').value = existing && typeof existing.lat === 'number' ? existing.lat : '';
+  $('proj-form-lng').value = existing && typeof existing.lng === 'number' ? existing.lng : '';
+
+  if (existing) {
+    $('btn-delete-project').classList.remove('hidden');
+  } else {
+    $('btn-delete-project').classList.add('hidden');
+    if (gps.latest) {
+      $('proj-form-lat').value = gps.latest.lat.toFixed(6);
+      $('proj-form-lng').value = gps.latest.lng.toFixed(6);
+      if (state.settings.autoGeocode) {
+        gps.reverseGeocode(gps.latest.lat, gps.latest.lng).then((addr) => {
+          if (addr && !$('proj-form-location').value.trim()) {
+            $('proj-form-location').value = addr;
+          }
+        });
+      }
+    }
+  }
+  openModal('modal-project');
+  setTimeout(() => $('proj-form-name').focus(), 120);
+}
+
+$('btn-new-project').addEventListener('click', () => openProjectForm(null));
+$('btn-empty-new-project').addEventListener('click', () => openProjectForm(null));
+$('btn-edit-project').addEventListener('click', () => {
+  if (state.currentProject) openProjectForm(state.currentProject);
+});
+
+$('btn-autofill-location').addEventListener('click', async () => {
+  showToast('Đang lấy vị trí GPS...');
+  const pos = await gps.refreshOnce();
+  if (!pos) {
+    showToast('Không bắt được GPS. Kiểm tra quyền Vị trí trên iPhone.');
+    return;
+  }
+  $('proj-form-lat').value = pos.lat.toFixed(6);
+  $('proj-form-lng').value = pos.lng.toFixed(6);
+  const addr = await gps.reverseGeocode(pos.lat, pos.lng);
+  if (addr) {
+    $('proj-form-location').value = addr;
+    showToast('Đã cập nhật địa điểm từ GPS');
+  } else {
+    showToast('Đã lấy tọa độ GPS (chưa có mạng để dịch tên đường)');
+  }
+});
+
+$('form-project').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = $('proj-form-id').value || uid('proj');
+  const name = $('proj-form-name').value.trim();
+  if (!name) return;
+
+  const latVal = parseFloat($('proj-form-lat').value);
+  const lngVal = parseFloat($('proj-form-lng').value);
+  const existing = $('proj-form-id').value ? await getProject(id) : null;
+
+  const saved = await saveProject({
+    ...(existing || {}),
+    id,
+    name,
+    location: $('proj-form-location').value.trim(),
+    lat: Number.isFinite(latVal) ? latVal : null,
+    lng: Number.isFinite(lngVal) ? lngVal : null,
+    accuracy: gps.latest ? gps.latest.accuracy : (existing ? existing.accuracy : null)
+  });
+
+  closeModal('modal-project');
+  await loadProjectsView();
+  if (state.currentProject && state.currentProject.id === saved.id) {
+    state.currentProject = saved;
+    syncProjectHeaderUI();
+  } else if (!existing) {
+    await openProject(saved.id);
+  }
+  showToast(existing ? 'Đã cập nhật dự án' : 'Đã tạo dự án mới');
+});
+
+$('btn-delete-project').addEventListener('click', async () => {
+  const id = $('proj-form-id').value;
+  if (!id) return;
+  if (!window.confirm('Xóa dự án này cùng toàn bộ ảnh, video, ghi chú và sơ đồ bên trong?')) return;
+  await deleteProject(id);
+  closeModal('modal-project');
+  state.currentProject = null;
+  switchMainView('projects');
+  await loadProjectsView();
+  showToast('Đã xóa dự án');
+});
+
+// ==================== PROJECT DETAIL VIEW ====================
+function switchMainView(name) {
+  $('view-projects').classList.toggle('active', name === 'projects');
+  $('view-project').classList.toggle('active', name === 'project');
+}
+
+function switchProjectTab(tabName) {
+  qsa('.tab-panel').forEach((p) => p.classList.remove('active'));
+  $(`tab-${tabName}`).classList.add('active');
+  qsa('.bottom-nav .nav-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tabName);
+  });
+}
+
+qsa('.bottom-nav .nav-item').forEach((btn) => {
+  btn.addEventListener('click', () => switchProjectTab(btn.dataset.tab));
+});
+
+function syncProjectHeaderUI() {
+  const p = state.currentProject;
+  if (!p) return;
+  $('proj-title-display').textContent = p.name;
+  $('proj-location-display').textContent = p.location || 'Chưa có địa điểm';
+  $('cap-proj-name').textContent = p.name;
+  $('cap-loc-text').textContent = p.location || 'Sẽ tự lấy theo GPS nếu có mạng';
+  $('cam-hud-proj').textContent = p.name;
+}
+
+async function openProject(projectId) {
+  const proj = await getProject(projectId);
+  if (!proj) return;
+  state.currentProject = proj;
+  state.selectMode = false;
+  state.selectedIds.clear();
+  state.mediaFilter = 'all';
+  $('selection-bar').classList.add('hidden');
+  $('btn-toggle-select').textContent = 'Chọn nhiều';
+
+  syncProjectHeaderUI();
+  $('input-project-notes').value = proj.notes || '';
+  $('notes-save-status').textContent = 'Đã lưu';
+
+  // Load sketch
+  const hasGrid = proj.sketchHasGrid !== false;
+  sketchPad.gridEnabled = hasGrid;
+  $('btn-toggle-grid').classList.toggle('active', hasGrid);
+  $('sketch-board-wrap').classList.toggle('has-grid', hasGrid);
+  await sketchPad.loadFromDataUrl(proj.sketchInkDataUrl || proj.sketchDataUrl || null);
+
+  state.currentMedia = await getMediaByProject(projectId);
+  renderMediaGrid();
+  switchProjectTab('media');
+  switchMainView('project');
+  gps.startWatch();
+}
+
+async function flushPendingProjectEdits() {
+  if (!state.currentProject) return;
+  let dirty = false;
+  if (notesSaveTimer) {
+    clearTimeout(notesSaveTimer);
+    notesSaveTimer = null;
+    state.currentProject.notes = $('input-project-notes').value;
+    dirty = true;
+  }
+  if (sketchSaveTimer) {
+    clearTimeout(sketchSaveTimer);
+    sketchSaveTimer = null;
+    state.currentProject.sketchInkDataUrl = sketchPad.exportInkDataUrl();
+    state.currentProject.sketchDataUrl = sketchPad.isBlank()
+      ? null
+      : sketchPad.exportFlatDataUrl('image/png');
+    state.currentProject.sketchHasGrid = sketchPad.gridEnabled;
+    dirty = true;
+  }
+  if (dirty) {
+    await saveProject(state.currentProject);
+  }
+}
+
+$('btn-back-projects').addEventListener('click', async () => {
+  await flushPendingProjectEdits();
+  state.currentProject = null;
+  switchMainView('projects');
+  await loadProjectsView();
+});
+
+$('btn-refresh-gps').addEventListener('click', async () => {
+  const pos = await gps.refreshOnce();
+  if (pos) {
+    showToast(`GPS đã cập nhật (±${pos.accuracy}m)`);
+    if (state.currentProject && !state.currentProject.location && state.settings.autoGeocode) {
+      const addr = await gps.reverseGeocode(pos.lat, pos.lng);
+      if (addr) {
+        state.currentProject.location = addr;
+        state.currentProject.lat = pos.lat;
+        state.currentProject.lng = pos.lng;
+        state.currentProject.accuracy = pos.accuracy;
+        await saveProject(state.currentProject);
+        syncProjectHeaderUI();
+      }
+    }
+  } else {
+    showToast('Chưa bắt được tín hiệu GPS');
+  }
+});
+
+// ==================== MEDIA GALLERY & SELECTION ====================
+qsa('.filter-pills .pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.mediaFilter = btn.dataset.filter;
+    qsa('.filter-pills .pill').forEach((b) => b.classList.toggle('active', b === btn));
+    renderMediaGrid();
+  });
+});
+
+$('btn-toggle-select').addEventListener('click', () => {
+  state.selectMode = !state.selectMode;
+  state.selectedIds.clear();
+  $('btn-toggle-select').textContent = state.selectMode ? 'Hủy chọn' : 'Chọn nhiều';
+  $('selection-bar').classList.toggle('hidden', !state.selectMode);
+  updateSelectionCount();
+  renderMediaGrid();
+});
+
+function updateSelectionCount() {
+  $('selection-count').textContent = `Đã chọn ${state.selectedIds.size}`;
+}
+
+function renderMediaGrid() {
+  const all = state.currentMedia;
+  const imgCount = all.filter((m) => m.type === 'image').length;
+  const vidCount = all.filter((m) => m.type === 'video').length;
+  $('count-all').textContent = all.length;
+  $('count-img').textContent = imgCount;
+  $('count-vid').textContent = vidCount;
+
+  const filtered = all.filter((m) => {
+    if (state.mediaFilter === 'all') return true;
+    return m.type === state.mediaFilter;
+  });
+
+  const grid = $('media-grid');
+  const empty = $('media-empty');
+  grid.innerHTML = '';
+
+  if (filtered.length === 0) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  for (const item of filtered) {
+    const tile = document.createElement('div');
+    tile.className = 'media-tile';
+    if (state.selectMode && state.selectedIds.has(item.id)) {
+      tile.classList.add('selected');
+    }
+
+    if (item.thumbDataUrl) {
+      const img = document.createElement('img');
+      img.src = item.thumbDataUrl;
+      img.alt = item.type;
+      img.loading = 'lazy';
+      tile.appendChild(img);
+    }
+
+    if (item.type === 'video') {
+      const badge = document.createElement('span');
+      badge.className = 'media-tile-badge';
+      badge.textContent = `▶ ${formatDuration(item.duration)}`;
+      tile.appendChild(badge);
+    }
+
+    const gpsFoot = document.createElement('div');
+    gpsFoot.className = 'media-tile-gps';
+    gpsFoot.textContent =
+      typeof item.lat === 'number'
+        ? `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`
+        : formatDateShort(item.capturedAt);
+    tile.appendChild(gpsFoot);
+
+    if (state.selectMode) {
+      const chk = document.createElement('div');
+      chk.className = 'media-tile-check';
+      chk.textContent = state.selectedIds.has(item.id) ? '✓' : '';
+      tile.appendChild(chk);
+    }
+
+    tile.addEventListener('click', () => {
+      if (state.selectMode) {
+        if (state.selectedIds.has(item.id)) state.selectedIds.delete(item.id);
+        else state.selectedIds.add(item.id);
+        updateSelectionCount();
+        renderMediaGrid();
+      } else {
+        openMediaViewer(item);
+      }
+    });
+
+    grid.appendChild(tile);
+  }
+}
+
+// ==================== SAVE CLEAN FILES TO IPHONE PHOTOS ====================
+async function shareCleanMediaItems(items) {
+  if (!items || items.length === 0) return;
+  const files = items.map((item, idx) => {
+    const ext = item.type === 'video' ? (item.mimeType?.includes('webm') ? 'webm' : 'mp4') : 'jpg';
+    const name = item.fileName || `hien-truong-${idx + 1}.${ext}`;
+    return new File([item.blob], name, { type: item.mimeType || (item.type === 'video' ? 'video/mp4' : 'image/jpeg') });
+  });
+
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try {
+      await navigator.share({
+        files,
+        title: 'Lưu bản gốc vào Ảnh iPhone'
+      });
+      showToast('Đã mở bảng Lưu vào Ảnh iPhone');
+      return true;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return false;
+      console.warn('Share fallback:', err);
+    }
+  }
+
+  // Fallback direct download (desktop or non-share browsers)
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const url = URL.createObjectURL(f);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = f.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  showToast('Đã tải bản gốc sạch xuống thiết bị');
+  return true;
+}
+
+$('btn-batch-save-iphone').addEventListener('click', async () => {
+  const selected = state.currentMedia.filter((m) => state.selectedIds.has(m.id));
+  if (selected.length === 0) {
+    showToast('Hãy chọn ít nhất 1 ảnh/video');
+    return;
+  }
+  await shareCleanMediaItems(selected);
+});
+
+$('btn-batch-delete').addEventListener('click', async () => {
+  if (state.selectedIds.size === 0) return;
+  if (!window.confirm(`Xóa ${state.selectedIds.size} mục đã chọn?`)) return;
+  for (const id of state.selectedIds) {
+    await deleteMedia(id);
+  }
+  state.selectedIds.clear();
+  state.currentMedia = await getMediaByProject(state.currentProject.id);
+  updateSelectionCount();
+  renderMediaGrid();
+  showToast('Đã xóa các mục đã chọn');
+});
+
+$('btn-batch-pdf').addEventListener('click', () => {
+  if (state.selectedIds.size === 0) {
+    showToast('Hãy chọn ít nhất 1 ảnh để xuất PDF');
+    return;
+  }
+  openPdfModal(Array.from(state.selectedIds));
+});
+
+// ==================== CAPTURE FLOW (NATIVE & LIVE WEB CAM) ====================
+async function resolveCaptureMetadata() {
+  const proj = state.currentProject;
+  let pos = gps.latest;
+  if (!pos) {
+    pos = await gps.refreshOnce(2200);
+  }
+  const lat = pos ? pos.lat : proj.lat;
+  const lng = pos ? pos.lng : proj.lng;
+  const accuracy = pos ? pos.accuracy : proj.accuracy;
+
+  let location = proj.location || '';
+  if (typeof lat === 'number' && typeof lng === 'number' && state.settings.autoGeocode) {
+    const movedFar =
+      typeof proj.lat !== 'number' ||
+      Math.abs(lat - proj.lat) > 0.002 ||
+      Math.abs(lng - proj.lng) > 0.002;
+    if (!location || movedFar) {
+      const addr = await gps.reverseGeocode(lat, lng);
+      if (addr) location = addr;
+    }
+  }
+
+  return { lat, lng, accuracy, location };
+}
+
+async function storeCapturedFiles(fileArray, promptSaveToPhotos = true) {
+  if (!state.currentProject || !fileArray || fileArray.length === 0) return;
+  showToast('Đang lưu ảnh/video & gắn tọa độ...');
+
+  const meta = await resolveCaptureMetadata();
+  const noteText = ($('input-next-capture-note').value || '').trim();
+  const savedItems = [];
+
+  for (const f of fileArray) {
+    const processed = await processCapturedFile(f);
+    const item = {
+      id: uid('med'),
+      projectId: state.currentProject.id,
+      projectName: state.currentProject.name,
+      location: meta.location,
+      lat: meta.lat,
+      lng: meta.lng,
+      accuracy: meta.accuracy,
+      note: noteText,
+      capturedAt: Date.now(),
+      ...processed
+    };
+    await saveMedia(item);
+    savedItems.push(item);
+  }
+
+  // Update project's coords if it had none yet
+  if (typeof state.currentProject.lat !== 'number' && typeof meta.lat === 'number') {
+    state.currentProject.lat = meta.lat;
+    state.currentProject.lng = meta.lng;
+    state.currentProject.accuracy = meta.accuracy;
+    if (!state.currentProject.location && meta.location) {
+      state.currentProject.location = meta.location;
+    }
+    await saveProject(state.currentProject);
+    syncProjectHeaderUI();
+  }
+
+  $('input-next-capture-note').value = '';
+  state.currentMedia = await getMediaByProject(state.currentProject.id);
+  renderMediaGrid();
+  switchProjectTab('media');
+
+  if (promptSaveToPhotos && state.settings.autoSharePhoto && savedItems.length > 0) {
+    // Attempt immediate iOS share; if gesture expired, open viewer for 1-tap Save
+    const ok = await tryShareOrOpenViewer(savedItems);
+    if (!ok) {
+      showToast(`Đã lưu ${savedItems.length} mục vào dự án`);
+    }
+  } else {
+    showToast(`Đã lưu ${savedItems.length} mục vào dự án`);
+  }
+}
+
+async function tryShareOrOpenViewer(savedItems) {
+  const files = savedItems.map((item, idx) => {
+    const ext = item.type === 'video' ? (item.mimeType?.includes('webm') ? 'webm' : 'mp4') : 'jpg';
+    return new File([item.blob], item.fileName || `hien-truong-${idx + 1}.${ext}`, {
+      type: item.mimeType || (item.type === 'video' ? 'video/mp4' : 'image/jpeg')
+    });
+  });
+
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try {
+      await navigator.share({ files, title: 'Lưu vào Ảnh iPhone' });
+      return true;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return true;
+      // NotAllowedError happens on iOS when user gesture expired after file picker/async work:
+      // Open viewer on the first captured item so user has 1 big button ready.
+      openMediaViewer(savedItems[0]);
+      showToast('Chạm "Lưu bản gốc vào Ảnh iPhone" để đưa vào Thư viện ảnh');
+      return true;
+    }
+  }
+  return false;
+}
+
+$('btn-native-photo').addEventListener('click', () => $('input-native-photo').click());
+$('btn-native-video').addEventListener('click', () => $('input-native-video').click());
+$('btn-import-library').addEventListener('click', () => $('input-library-files').click());
+
+$('input-native-photo').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (files.length) await storeCapturedFiles(files, true);
+});
+
+$('input-native-video').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (files.length) await storeCapturedFiles(files, true);
+});
+
+$('input-library-files').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (files.length) await storeCapturedFiles(files, false);
+});
+
+// ==================== LIVE WEB CAMERA ====================
+const liveCam = new LiveCameraController($('live-cam-video'));
+
+async function startLiveCamera(mode = 'photo') {
+  state.camMode = mode;
+  updateCamModeUI();
+  openModal('modal-live-cam');
+  try {
+    await liveCam.start(mode === 'video');
+  } catch (err) {
+    closeModal('modal-live-cam');
+    showToast(err.message || 'Không mở được camera. Hãy dùng Camera iPhone.');
+  }
+}
+
+function stopLiveCamera() {
+  clearInterval(state.recTimerId);
+  state.isRecording = false;
+  $('cam-rec-badge').classList.add('hidden');
+  $('btn-cam-shutter').classList.remove('recording');
+  liveCam.stop();
+}
+
+function updateCamModeUI() {
+  $('cam-mode-photo').classList.toggle('active', state.camMode === 'photo');
+  $('cam-mode-video').classList.toggle('active', state.camMode === 'video');
+  $('btn-cam-shutter').classList.toggle('video-mode', state.camMode === 'video');
+}
+
+$('btn-live-web-cam').addEventListener('click', () => startLiveCamera('photo'));
+$('btn-cam-close').addEventListener('click', () => closeModal('modal-live-cam'));
+$('btn-cam-flip').addEventListener('click', async () => {
+  if (state.isRecording) return;
+  try {
+    await liveCam.toggleFacing(state.camMode === 'video');
+  } catch (err) {
+    showToast('Không đổi được camera');
+  }
+});
+
+$('cam-mode-photo').addEventListener('click', async () => {
+  if (state.isRecording || state.camMode === 'photo') return;
+  state.camMode = 'photo';
+  updateCamModeUI();
+  try {
+    await liveCam.start(false);
+  } catch {}
+});
+
+$('cam-mode-video').addEventListener('click', async () => {
+  if (state.isRecording || state.camMode === 'video') return;
+  state.camMode = 'video';
+  updateCamModeUI();
+  try {
+    await liveCam.start(true);
+  } catch {}
+});
+
+$('btn-cam-shutter').addEventListener('click', async () => {
+  if (!state.currentProject) return;
+
+  if (state.camMode === 'photo') {
+    const processed = await liveCam.snapCleanPhoto();
+    closeModal('modal-live-cam');
+    const meta = await resolveCaptureMetadata();
+    const item = {
+      id: uid('med'),
+      projectId: state.currentProject.id,
+      projectName: state.currentProject.name,
+      location: meta.location,
+      lat: meta.lat,
+      lng: meta.lng,
+      accuracy: meta.accuracy,
+      note: ($('input-next-capture-note').value || '').trim(),
+      capturedAt: Date.now(),
+      ...processed
+    };
+    await saveMedia(item);
+    $('input-next-capture-note').value = '';
+    state.currentMedia = await getMediaByProject(state.currentProject.id);
+    renderMediaGrid();
+    switchProjectTab('media');
+    if (state.settings.autoSharePhoto) {
+      await tryShareOrOpenViewer([item]);
+    } else {
+      showToast('Đã chụp ảnh & lưu vào dự án');
+    }
+    return;
+  }
+
+  // Video mode
+  if (!state.isRecording) {
+    try {
+      liveCam.startVideoRecording();
+      state.isRecording = true;
+      state.recStartAt = Date.now();
+      $('btn-cam-shutter').classList.add('recording');
+      $('cam-rec-badge').classList.remove('hidden');
+      $('cam-rec-timer').textContent = '00:00';
+      state.recTimerId = setInterval(() => {
+        const sec = Math.floor((Date.now() - state.recStartAt) / 1000);
+        const m = String(Math.floor(sec / 60)).padStart(2, '0');
+        const s = String(sec % 60).padStart(2, '0');
+        $('cam-rec-timer').textContent = `${m}:${s}`;
+      }, 400);
+    } catch (err) {
+      showToast(err.message);
+    }
+  } else {
+    clearInterval(state.recTimerId);
+    state.isRecording = false;
+    $('btn-cam-shutter').classList.remove('recording');
+    $('cam-rec-badge').classList.add('hidden');
+    const processed = await liveCam.stopVideoRecording();
+    closeModal('modal-live-cam');
+
+    const meta = await resolveCaptureMetadata();
+    const item = {
+      id: uid('med'),
+      projectId: state.currentProject.id,
+      projectName: state.currentProject.name,
+      location: meta.location,
+      lat: meta.lat,
+      lng: meta.lng,
+      accuracy: meta.accuracy,
+      note: ($('input-next-capture-note').value || '').trim(),
+      capturedAt: Date.now(),
+      ...processed
+    };
+    await saveMedia(item);
+    $('input-next-capture-note').value = '';
+    state.currentMedia = await getMediaByProject(state.currentProject.id);
+    renderMediaGrid();
+    switchProjectTab('media');
+    if (state.settings.autoSharePhoto) {
+      await tryShareOrOpenViewer([item]);
+    } else {
+      showToast('Đã quay video & lưu vào dự án');
+    }
+  }
+});
+
+// ==================== MEDIA DETAIL VIEWER ====================
+function openMediaViewer(item) {
+  state.activeViewerItem = item;
+  if (state.activeViewerUrl) URL.revokeObjectURL(state.activeViewerUrl);
+  state.activeViewerUrl = URL.createObjectURL(item.blob);
+
+  const imgEl = $('viewer-img');
+  const vidEl = $('viewer-video');
+  if (item.type === 'video') {
+    imgEl.classList.add('hidden');
+    vidEl.classList.remove('hidden');
+    vidEl.src = state.activeViewerUrl;
+    $('viewer-type-badge').textContent = 'VIDEO HIỆN TRƯỜNG';
+  } else {
+    vidEl.classList.add('hidden');
+    vidEl.removeAttribute('src');
+    imgEl.classList.remove('hidden');
+    imgEl.src = state.activeViewerUrl;
+    $('viewer-type-badge').textContent = 'ẢNH HIỆN TRƯỜNG';
+  }
+
+  $('viewer-proj').textContent = state.currentProject?.name || item.projectName || '—';
+  $('viewer-loc').textContent = item.location || state.currentProject?.location || 'Chưa cập nhật';
+  $('viewer-coords').textContent = GPSManager.formatCoords(item.lat, item.lng, item.accuracy);
+  $('viewer-time').textContent = formatDateShort(item.capturedAt);
+  $('viewer-note-input').value = item.note || '';
+
+  const mapUrl = GPSManager.getMapsUrl(item.lat, item.lng);
+  const mapLink = $('viewer-maps-link');
+  if (mapUrl) {
+    mapLink.href = mapUrl;
+    mapLink.classList.remove('hidden');
+  } else {
+    mapLink.classList.add('hidden');
+  }
+
+  openModal('modal-media');
+}
+
+$('btn-viewer-save-note').addEventListener('click', async () => {
+  if (!state.activeViewerItem) return;
+  state.activeViewerItem.note = $('viewer-note-input').value.trim();
+  await updateMedia(state.activeViewerItem);
+  showToast('Đã lưu ghi chú ảnh');
+});
+
+$('btn-viewer-save-iphone').addEventListener('click', async () => {
+  if (!state.activeViewerItem) return;
+  await shareCleanMediaItems([state.activeViewerItem]);
+});
+
+$('btn-viewer-delete').addEventListener('click', async () => {
+  if (!state.activeViewerItem) return;
+  if (!window.confirm('Xóa ảnh/video này khỏi dự án?')) return;
+  await deleteMedia(state.activeViewerItem.id);
+  closeModal('modal-media');
+  state.currentMedia = await getMediaByProject(state.currentProject.id);
+  renderMediaGrid();
+  showToast('Đã xóa');
+});
+
+// ==================== NOTES & SKETCH PAD ====================
+let notesSaveTimer = null;
+$('input-project-notes').addEventListener('input', () => {
+  if (!state.currentProject) return;
+  $('notes-save-status').textContent = 'Đang lưu...';
+  clearTimeout(notesSaveTimer);
+  notesSaveTimer = setTimeout(async () => {
+    state.currentProject.notes = $('input-project-notes').value;
+    await saveProject(state.currentProject);
+    $('notes-save-status').textContent = 'Đã lưu';
+  }, 450);
+});
+
+qsa('.quick-tags .tag-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    const ta = $('input-project-notes');
+    const prefix = ta.value && !ta.value.endsWith('\n') ? '\n' : '';
+    ta.value = `${ta.value}${prefix}${chip.dataset.tag}`;
+    ta.focus();
+    ta.dispatchEvent(new Event('input'));
+  });
+});
+
+let sketchSaveTimer = null;
+const sketchPad = new SketchPad($('sketch-canvas'), {
+  onChange: () => {
+    if (!state.currentProject) return;
+    clearTimeout(sketchSaveTimer);
+    sketchSaveTimer = setTimeout(async () => {
+      state.currentProject.sketchInkDataUrl = sketchPad.exportInkDataUrl();
+      state.currentProject.sketchDataUrl = sketchPad.exportFlatDataUrl('image/png');
+      state.currentProject.sketchHasGrid = sketchPad.gridEnabled;
+      await saveProject(state.currentProject);
+    }, 500);
+  }
+});
+
+qsa('.tool-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    qsa('.tool-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    sketchPad.tool = btn.dataset.tool;
+  });
+});
+
+qsa('.color-dot').forEach((dot) => {
+  dot.addEventListener('click', () => {
+    qsa('.color-dot').forEach((d) => d.classList.remove('active'));
+    dot.classList.add('active');
+    sketchPad.color = dot.dataset.color;
+    if (sketchPad.tool === 'eraser') {
+      sketchPad.tool = 'pen';
+      qsa('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === 'pen'));
+    }
+  });
+});
+
+qsa('.size-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    qsa('.size-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    sketchPad.lineWidth = Number(btn.dataset.size) || 4;
+  });
+});
+
+$('btn-sketch-undo').addEventListener('click', () => sketchPad.undo());
+$('btn-sketch-redo').addEventListener('click', () => sketchPad.redo());
+$('btn-sketch-clear').addEventListener('click', () => {
+  if (sketchPad.isBlank()) return;
+  if (window.confirm('Xóa toàn bộ nét vẽ trên sơ đồ?')) {
+    sketchPad.clear();
+  }
+});
+
+$('btn-toggle-grid').addEventListener('click', async () => {
+  sketchPad.gridEnabled = !sketchPad.gridEnabled;
+  $('btn-toggle-grid').classList.toggle('active', sketchPad.gridEnabled);
+  $('sketch-board-wrap').classList.toggle('has-grid', sketchPad.gridEnabled);
+  if (state.currentProject) {
+    state.currentProject.sketchHasGrid = sketchPad.gridEnabled;
+    state.currentProject.sketchDataUrl = sketchPad.exportFlatDataUrl('image/png');
+    await saveProject(state.currentProject);
+  }
+});
+
+$('btn-save-sketch-photo').addEventListener('click', async () => {
+  if (!state.currentProject || sketchPad.isBlank()) {
+    showToast('Sơ đồ đang trống');
+    return;
+  }
+  const flatUrl = sketchPad.exportFlatDataUrl('image/png');
+  const res = await fetch(flatUrl);
+  const blob = await res.blob();
+  const file = new File([blob], `so-do-${sanitizeFilename(state.currentProject.name)}.png`, {
+    type: 'image/png'
+  });
+  await storeCapturedFiles([file], false);
+  showToast('Đã lưu sơ đồ vào thư viện ảnh của dự án');
+});
+
+// ==================== PDF EXPORT ====================
+function openPdfModal(subsetIds = null) {
+  state.pdfSubsetIds = subsetIds;
+  $('pdf-progress-wrap').classList.add('hidden');
+  $('pdf-result-box').classList.add('hidden');
+  $('btn-generate-pdf').disabled = false;
+  if (state.pdfBlobUrl) {
+    URL.revokeObjectURL(state.pdfBlobUrl);
+    state.pdfBlobUrl = null;
+  }
+  state.pdfFile = null;
+  openModal('modal-pdf');
+}
+
+$('btn-open-pdf').addEventListener('click', () => openPdfModal(null));
+
+$('btn-generate-pdf').addEventListener('click', async () => {
+  if (!state.currentProject) return;
+  $('btn-generate-pdf').disabled = true;
+  $('pdf-progress-wrap').classList.remove('hidden');
+  $('pdf-result-box').classList.add('hidden');
+  $('pdf-progress-fill').style.width = '5%';
+  $('pdf-progress-text').textContent = 'Đang chuẩn bị dữ liệu...';
+
+  try {
+    // Ensure latest notes & sketch are synced into project object
+    state.currentProject.notes = $('input-project-notes').value;
+    state.currentProject.sketchDataUrl = sketchPad.isBlank()
+      ? null
+      : sketchPad.exportFlatDataUrl('image/png');
+
+    const mediaForPdf = state.pdfSubsetIds
+      ? state.currentMedia.filter((m) => state.pdfSubsetIds.includes(m.id))
+      : state.currentMedia;
+
+    const pdfBlob = await generateProjectPdf(
+      state.currentProject,
+      mediaForPdf,
+      {
+        includeCover: $('pdf-opt-cover').checked,
+        includeSketch: $('pdf-opt-sketch').checked,
+        includeVideos: $('pdf-opt-videos').checked,
+        photosPerPage: Number($('pdf-opt-layout').value) || 1
+      },
+      (progress, label) => {
+        $('pdf-progress-fill').style.width = `${Math.round(progress * 100)}%`;
+        $('pdf-progress-text').textContent = label || 'Đang xuất PDF...';
+      }
+    );
+
+    const fileName = `bao-cao-${sanitizeFilename(state.currentProject.name)}.pdf`;
+    state.pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+    if (state.pdfBlobUrl) URL.revokeObjectURL(state.pdfBlobUrl);
+    state.pdfBlobUrl = URL.createObjectURL(pdfBlob);
+
+    const dl = $('btn-download-pdf');
+    dl.href = state.pdfBlobUrl;
+    dl.download = fileName;
+
+    $('pdf-result-box').classList.remove('hidden');
+    showToast('Xuất PDF thành công!');
+  } catch (err) {
+    showToast(err.message || 'Lỗi khi tạo file PDF');
+  } finally {
+    $('btn-generate-pdf').disabled = false;
+  }
+});
+
+$('btn-share-pdf').addEventListener('click', async () => {
+  if (!state.pdfFile) return;
+  if (navigator.canShare && navigator.canShare({ files: [state.pdfFile] })) {
+    try {
+      await navigator.share({
+        files: [state.pdfFile],
+        title: `Báo cáo dự án: ${state.currentProject?.name || ''}`
+      });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  $('btn-download-pdf').click();
+});
+
+// ==================== SETTINGS & HELP ====================
+$('btn-open-help').addEventListener('click', async () => {
+  openModal('modal-help');
+  if (navigator.storage && navigator.storage.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      const usedMB = ((est.usage || 0) / (1024 * 1024)).toFixed(1);
+      const quotaMB = ((est.quota || 0) / (1024 * 1024)).toFixed(0);
+      $('storage-info').textContent = `Bộ nhớ đã dùng trên thiết bị: ${usedMB} MB (giới hạn ước tính ~${quotaMB} MB)`;
+    } catch {
+      $('storage-info').textContent = 'Dữ liệu lưu cục bộ trên trình duyệt iPhone (IndexedDB).';
+    }
+  }
+});
+
+$('set-auto-share-photo').addEventListener('change', async (e) => {
+  state.settings.autoSharePhoto = e.target.checked;
+  await setSetting('autoSharePhoto', e.target.checked);
+});
+
+$('set-auto-geocode').addEventListener('change', async (e) => {
+  state.settings.autoGeocode = e.target.checked;
+  await setSetting('autoGeocode', e.target.checked);
+});
+
+// ==================== INIT ====================
+async function init() {
+  state.settings.autoSharePhoto = await getSetting('autoSharePhoto', true);
+  state.settings.autoGeocode = await getSetting('autoGeocode', true);
+  $('set-auto-share-photo').checked = state.settings.autoSharePhoto;
+  $('set-auto-geocode').checked = state.settings.autoGeocode;
+
+  gps.startWatch();
+  await loadProjectsView();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('SW registration failed:', err);
+    });
+  }
+}
+
+init();
