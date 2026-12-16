@@ -51,14 +51,14 @@ export function drawStyle3Overlay(ctx, item, project, dx, dy, drawW, drawH) {
   const coordsLine = GPSManager.formatCoords(item.lat, item.lng, item.accuracy);
   const dateLine = formatDateOnly(item.capturedAt);
 
-  // Scale typography cleanly relative to rendered photo width (works for both PDF & full-res photo)
-  const baseUnit = Math.max(10, Math.min(drawW, drawH * 1.35) / 52);
-  const fontPrimary = Math.round(baseUnit * 1.15);
-  const fontSecondary = Math.round(baseUnit * 1.02);
-  const padX = Math.round(baseUnit * 1.1);
-  const padY = Math.round(baseUnit * 0.85);
-  const lineGap = Math.round(baseUnit * 0.45);
-  const barH = Math.round(padY * 2 + fontPrimary + lineGap + fontSecondary + baseUnit * 0.3);
+  // Scale typography cleanly relative to rendered photo width (works from 8-per-page thumbs to full-res)
+  const baseUnit = Math.max(7.5, Math.min(drawW / 46, (drawH * 1.35) / 52));
+  const fontPrimary = Math.max(8, Math.round(baseUnit * 1.15));
+  const fontSecondary = Math.max(7, Math.round(baseUnit * 1.0));
+  const padX = Math.max(6, Math.round(baseUnit * 1.05));
+  const padY = Math.max(4, Math.round(baseUnit * 0.8));
+  const lineGap = Math.max(3, Math.round(baseUnit * 0.42));
+  const barH = Math.round(padY * 2 + fontPrimary + lineGap + fontSecondary + baseUnit * 0.28);
   const fadeExtra = Math.round(barH * 0.42);
 
   const barTop = dy + drawH - barH;

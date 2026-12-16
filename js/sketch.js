@@ -10,7 +10,7 @@ export class SketchPad {
     this.canvas.width = this.width;
     this.canvas.height = this.height;
 
-    this.tool = 'pen'; // pen | line | curve | rect | circle | arrow | text | eraser | pan
+    this.tool = 'pen'; // pen | line | curve | rect | circle | arrow | door | window | text | eraser | pan
     this.color = '#111827';
     this.lineWidth = 4;
     this.gridEnabled = true;
@@ -49,10 +49,16 @@ export class SketchPad {
     this.snapshotBeforeStroke = null;
     this.snapshotBeforePinch = null;
     this.curveState = null;
+    this.pendingSymbol = null;
+    this.isDraggingSymbol = false;
+    this.symbolDragOffsetX = 0;
+    this.symbolDragOffsetY = 0;
+    this.doorDefaults = { leaves: 1, swingDir: -1, hingeSide: -1 };
 
     this.onChange = options.onChange || (() => {});
     this.onZoomChange = options.onZoomChange || (() => {});
     this.onHint = options.onHint || (() => {});
+    this.onSymbolChange = options.onSymbolChange || (() => {});
     this.onTextRequest = options.onTextRequest || null;
 
     this._bindEvents();
@@ -63,8 +69,72 @@ export class SketchPad {
   setTool(toolName) {
     if (this.tool !== toolName) {
       this._cancelPendingCurve();
+      if (this.pendingSymbol) {
+        this.commitPendingSymbol();
+      }
     }
     this.tool = toolName;
+  }
+
+  _snapAngleDeg(rawDeg) {
+    const snapped = Math.round(rawDeg / 45) * 45;
+    if (Math.abs(rawDeg - snapped) <= 8) return ((snapped % 360) + 360) % 360;
+    return ((Math.round(rawDeg) % 360) + 360) % 360;
+  }
+
+  _renderPendingSymbol(isPreview = true) {
+    if (!this.pendingSymbol || !this.pendingSymbol.baseSnapshot) return;
+    this.ctx.putImageData(this.pendingSymbol.baseSnapshot, 0, 0);
+    this._drawArchSymbol(this.ctx, this.pendingSymbol, isPreview);
+  }
+
+  updatePendingSymbol(patchOrFn) {
+    if (!this.pendingSymbol) return null;
+    if (typeof patchOrFn === 'function') {
+      patchOrFn(this.pendingSymbol);
+    } else {
+      Object.assign(this.pendingSymbol, patchOrFn);
+    }
+    if (this.pendingSymbol.type === 'door') {
+      this.doorDefaults = {
+        leaves: this.pendingSymbol.leaves,
+        swingDir: this.pendingSymbol.swingDir,
+        hingeSide: this.pendingSymbol.hingeSide
+      };
+    }
+    this._renderPendingSymbol(true);
+    this.onSymbolChange(this.pendingSymbol);
+    return this.pendingSymbol;
+  }
+
+  commitPendingSymbol() {
+    if (!this.pendingSymbol) return false;
+    this._renderPendingSymbol(false);
+    this.pendingSymbol = null;
+    this.isDraggingSymbol = false;
+    this.isDrawing = false;
+    this.snapshotBeforeStroke = null;
+    this.snapshotBeforePinch = null;
+    this.onHint('');
+    this.onSymbolChange(null);
+    this.pushHistory();
+    this.onChange();
+    return true;
+  }
+
+  cancelPendingSymbol() {
+    if (!this.pendingSymbol) return false;
+    if (this.pendingSymbol.baseSnapshot) {
+      this.ctx.putImageData(this.pendingSymbol.baseSnapshot, 0, 0);
+    }
+    this.pendingSymbol = null;
+    this.isDraggingSymbol = false;
+    this.isDrawing = false;
+    this.snapshotBeforeStroke = null;
+    this.snapshotBeforePinch = null;
+    this.onHint('');
+    this.onSymbolChange(null);
+    return true;
   }
 
   _cancelPendingCurve() {
@@ -230,6 +300,7 @@ export class SketchPad {
       }
       this.isDrawing = false;
       this.isPanning = false;
+      this.isDraggingSymbol = false;
       this.snapshotBeforeStroke = null;
       this.snapshotBeforePinch = null;
 
@@ -277,6 +348,29 @@ export class SketchPad {
       this.snapshotBeforeStroke = this.curveState.baseSnapshot;
       this.ctx.putImageData(this.curveState.baseSnapshot, 0, 0);
       this._drawCurvePreview(this.ctx, this.curveState, x, y, true);
+      return;
+    }
+
+    // Architectural Door / Window placement or reposition
+    if (this.tool === 'door' || this.tool === 'window') {
+      if (this.pendingSymbol) {
+        const hitDist = Math.hypot(x - this.pendingSymbol.cx, y - this.pendingSymbol.cy);
+        if (hitDist <= Math.max(this.pendingSymbol.width * 0.8, 72)) {
+          this.isDraggingSymbol = true;
+          this.symbolDragOffsetX = x - this.pendingSymbol.cx;
+          this.symbolDragOffsetY = y - this.pendingSymbol.cy;
+          return;
+        }
+        this.commitPendingSymbol();
+      }
+
+      this.snapshotBeforePinch = this.ctx.getImageData(0, 0, this.width, this.height);
+      this.snapshotBeforeStroke = this.snapshotBeforePinch;
+      this.isDrawing = true;
+      this.startX = x;
+      this.startY = y;
+      this.lastX = x;
+      this.lastY = y;
       return;
     }
 
@@ -353,9 +447,35 @@ export class SketchPad {
       return;
     }
 
+    if (this.isDraggingSymbol && this.pendingSymbol) {
+      e.preventDefault();
+      const { x, y } = this._getCoords(e);
+      this.pendingSymbol.cx = x - this.symbolDragOffsetX;
+      this.pendingSymbol.cy = y - this.symbolDragOffsetY;
+      this._renderPendingSymbol(true);
+      return;
+    }
+
     if (!this.isDrawing) return;
     e.preventDefault();
     const { x, y } = this._getCoords(e);
+
+    if (this.tool === 'door' || this.tool === 'window') {
+      this.lastX = x;
+      this.lastY = y;
+      const dist = Math.hypot(x - this.startX, y - this.startY);
+      const previewSym = this._buildSymbolSpec(
+        this.tool,
+        dist >= 14 ? (this.startX + x) / 2 : this.startX,
+        dist >= 14 ? (this.startY + y) / 2 : this.startY,
+        dist >= 14 ? Math.max(44, Math.min(340, dist)) : 96,
+        dist >= 14 ? this._snapAngleDeg((Math.atan2(y - this.startY, x - this.startX) * 180) / Math.PI) : 0,
+        this.snapshotBeforeStroke
+      );
+      this.ctx.putImageData(this.snapshotBeforeStroke, 0, 0);
+      this._drawArchSymbol(this.ctx, previewSym, true);
+      return;
+    }
 
     if (this.tool === 'pen' || this.tool === 'eraser') {
       this._setupStroke(this.ctx);
@@ -399,8 +519,38 @@ export class SketchPad {
       return;
     }
 
+    if (this.isDraggingSymbol) {
+      this.isDraggingSymbol = false;
+      return;
+    }
+
     if (!this.isDrawing) return;
     this.isDrawing = false;
+
+    if (this.tool === 'door' || this.tool === 'window') {
+      const dist = Math.hypot(this.lastX - this.startX, this.lastY - this.startY);
+      const hasDrag = dist >= 14;
+      const cx = hasDrag ? (this.startX + this.lastX) / 2 : this.startX;
+      const cy = hasDrag ? (this.startY + this.lastY) / 2 : this.startY;
+      const width = hasDrag ? Math.max(44, Math.min(340, dist)) : 96;
+      const angleDeg = hasDrag
+        ? this._snapAngleDeg((Math.atan2(this.lastY - this.startY, this.lastX - this.startX) * 180) / Math.PI)
+        : 0;
+
+      this.pendingSymbol = this._buildSymbolSpec(
+        this.tool,
+        cx,
+        cy,
+        width,
+        angleDeg,
+        this.snapshotBeforeStroke
+      );
+      this._renderPendingSymbol(true);
+      this.snapshotBeforeStroke = null;
+      this.snapshotBeforePinch = null;
+      this.onSymbolChange(this.pendingSymbol);
+      return;
+    }
 
     if (this.tool === 'curve' && !this.curveState) {
       const dist = Math.hypot(this.lastX - this.startX, this.lastY - this.startY);
@@ -443,6 +593,139 @@ export class SketchPad {
     this.snapshotBeforePinch = null;
     this.pushHistory();
     this.onChange();
+  }
+
+  _buildSymbolSpec(type, cx, cy, width, angleDeg, baseSnapshot) {
+    return {
+      type,
+      cx,
+      cy,
+      width,
+      angleDeg,
+      leaves: this.doorDefaults.leaves,
+      swingDir: this.doorDefaults.swingDir,
+      hingeSide: this.doorDefaults.hingeSide,
+      color: this.color,
+      lineWidth: this.lineWidth,
+      baseSnapshot
+    };
+  }
+
+  _drawArchSymbol(ctx, sym, isPreview = false) {
+    const hw = sym.width / 2;
+    const wt = Math.max(14, (sym.lineWidth || 4) * 2.8);
+    const strokeCol = sym.color || this.color;
+    const lw = Math.max(2, (sym.lineWidth || 4) * 0.65);
+
+    ctx.save();
+    ctx.translate(sym.cx, sym.cy);
+    ctx.rotate((sym.angleDeg * Math.PI) / 180);
+
+    // 1. Cut/clear wall ink underneath opening so grid remains visible
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0,0,0,1)';
+    ctx.fillRect(-hw, -wt / 2, sym.width, wt);
+
+    // 2. Draw crisp architectural symbol in source-over
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = strokeCol;
+    ctx.fillStyle = strokeCol;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (sym.type === 'window') {
+      // TCVN Architectural Window: outer wall frame + double glazing inner parallel lines
+      ctx.lineWidth = lw;
+      ctx.strokeRect(-hw, -wt / 2, sym.width, wt);
+
+      ctx.lineWidth = Math.max(1.4, lw * 0.65);
+      ctx.beginPath();
+      ctx.moveTo(-hw, -wt * 0.16);
+      ctx.lineTo(hw, -wt * 0.16);
+      ctx.moveTo(-hw, wt * 0.16);
+      ctx.lineTo(hw, wt * 0.16);
+      if (sym.width >= 110) {
+        ctx.moveTo(0, -wt / 2);
+        ctx.lineTo(0, wt / 2);
+      }
+      ctx.stroke();
+    } else {
+      // TCVN Architectural Door: wall jamb ticks + door leaf + 90-degree swing arc(s)
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(-hw, -wt / 2);
+      ctx.lineTo(-hw, wt / 2);
+      ctx.moveTo(hw, -wt / 2);
+      ctx.lineTo(hw, wt / 2);
+      ctx.stroke();
+
+      const leafThick = Math.max(4, lw * 1.4);
+      const arcWidth = Math.max(1.5, lw * 0.55);
+
+      const drawLeafAndArc = (hingeX, leafLen, swingDir, isLeftHinge) => {
+        // Door leaf (slim double-line rectangle along perpendicular open direction)
+        ctx.lineWidth = lw;
+        const leafX = isLeftHinge ? hingeX : hingeX - leafThick;
+        const leafY = swingDir < 0 ? swingDir * leafLen : 0;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(leafX, leafY, leafThick, leafLen);
+        ctx.strokeRect(leafX, leafY, leafThick, leafLen);
+
+        // 90-degree swing arc
+        ctx.save();
+        ctx.lineWidth = arcWidth;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        let startA = 0;
+        let endA = 0;
+        if (isLeftHinge) {
+          startA = swingDir < 0 ? -Math.PI / 2 : 0;
+          endA = swingDir < 0 ? 0 : Math.PI / 2;
+        } else {
+          startA = swingDir < 0 ? Math.PI : Math.PI / 2;
+          endA = swingDir < 0 ? -Math.PI / 2 : Math.PI;
+        }
+        ctx.arc(hingeX, 0, leafLen, startA, endA, false);
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      if (sym.leaves === 2) {
+        const halfLen = sym.width / 2;
+        drawLeafAndArc(-hw, halfLen, sym.swingDir, true);
+        drawLeafAndArc(hw, halfLen, sym.swingDir, false);
+      } else {
+        const isLeft = sym.hingeSide < 0;
+        drawLeafAndArc(isLeft ? -hw : hw, sym.width, sym.swingDir, isLeft);
+      }
+    }
+
+    if (isPreview) {
+      // Subtle selection outline + center move handle
+      const pad = 10;
+      const boxTop = sym.type === 'door' && sym.swingDir < 0
+        ? -(sym.leaves === 2 ? sym.width / 2 : sym.width) - pad
+        : -wt / 2 - pad;
+      const boxBot = sym.type === 'door' && sym.swingDir > 0
+        ? (sym.leaves === 2 ? sym.width / 2 : sym.width) + pad
+        : wt / 2 + pad;
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#2563eb';
+      ctx.strokeRect(-hw - pad, boxTop, sym.width + pad * 2, boxBot - boxTop);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 6, 0, Math.PI * 2);
+      ctx.fillStyle = '#2563eb';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
   }
 
   _drawCurvePreview(ctx, curve, passX, passY, showHandles) {
@@ -585,6 +868,10 @@ export class SketchPad {
   }
 
   undo() {
+    if (this.pendingSymbol) {
+      this.cancelPendingSymbol();
+      return true;
+    }
     if (this.curveState) {
       this._cancelPendingCurve();
       return true;
@@ -598,6 +885,7 @@ export class SketchPad {
 
   redo() {
     this._cancelPendingCurve();
+    this.cancelPendingSymbol();
     if (!this.canRedo()) return false;
     this.historyIndex += 1;
     this.ctx.putImageData(this.history[this.historyIndex], 0, 0);
@@ -607,7 +895,9 @@ export class SketchPad {
 
   clear(notify = true) {
     this.curveState = null;
+    this.pendingSymbol = null;
     this.onHint('');
+    this.onSymbolChange(null);
     this.ctx.clearRect(0, 0, this.width, this.height);
     this.pushHistory();
     if (notify) this.onChange();
@@ -669,6 +959,7 @@ export class SketchPad {
 
   async loadFromDataUrl(dataUrl) {
     this._cancelPendingCurve();
+    this.cancelPendingSymbol();
     this.ctx.clearRect(0, 0, this.width, this.height);
     if (dataUrl) {
       await new Promise((resolve) => {

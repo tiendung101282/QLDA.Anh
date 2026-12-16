@@ -78,6 +78,7 @@ export async function saveProject(project) {
     sketchDataUrl: null,
     sketchHasGrid: true,
     mediaOrder: null,
+    mediaNotes: null,
     ...project,
     updatedAt: now
   };
@@ -98,16 +99,41 @@ export async function deleteProject(projectId) {
   await txDone(tx);
 }
 
+function hydrateMediaItem(item, proj = null) {
+  if (!item) return item;
+  if (!item.blob && item.buffer) {
+    item.blob = new Blob([item.buffer], { type: item.mimeType || 'image/jpeg' });
+  }
+  if (proj && proj.mediaNotes && Object.prototype.hasOwnProperty.call(proj.mediaNotes, item.id)) {
+    item.note = proj.mediaNotes[item.id];
+  }
+  return item;
+}
+
+async function prepareMediaRecordForStore(mediaItem) {
+  const record = { ...mediaItem };
+  if (record.type === 'image' && record.blob && typeof record.blob.arrayBuffer === 'function') {
+    const buf = await record.blob.arrayBuffer();
+    if (buf.byteLength > 0) {
+      record.buffer = buf;
+      delete record.blob;
+      mediaItem.blob = new Blob([buf], { type: mediaItem.mimeType || 'image/jpeg' });
+    }
+  }
+  return record;
+}
+
 // Media
 export async function getMediaByProject(projectId) {
   const db = await openDB();
   const tx = db.transaction(['media', 'projects'], 'readonly');
   const idx = tx.objectStore('media').index('projectId');
-  const [items, proj] = await Promise.all([
+  const [rawItems, proj] = await Promise.all([
     reqPromise(idx.getAll(projectId)),
     reqPromise(tx.objectStore('projects').get(projectId))
   ]);
 
+  const items = rawItems.map((it) => hydrateMediaItem(it, proj));
   const orderList = Array.isArray(proj?.mediaOrder) && proj.mediaOrder.length > 0 ? proj.mediaOrder : null;
   if (orderList) {
     const orderMap = new Map();
@@ -150,10 +176,11 @@ export async function getMediaCountsByProject() {
 }
 
 export async function saveMedia(mediaItem) {
+  const record = await prepareMediaRecordForStore(mediaItem);
   const db = await openDB();
   const tx = db.transaction(['media', 'projects'], 'readwrite');
   const mStore = tx.objectStore('media');
-  mStore.put(mediaItem);
+  mStore.put(record);
   const pStore = tx.objectStore('projects');
   const proj = await reqPromise(pStore.get(mediaItem.projectId));
   if (proj) {
@@ -165,6 +192,20 @@ export async function saveMedia(mediaItem) {
   }
   await txDone(tx);
   return mediaItem;
+}
+
+export async function saveMediaNote(projectId, mediaId, noteText) {
+  const db = await openDB();
+  const tx = db.transaction('projects', 'readwrite');
+  const pStore = tx.objectStore('projects');
+  const proj = await reqPromise(pStore.get(projectId));
+  if (proj) {
+    proj.mediaNotes = { ...(proj.mediaNotes || {}), [mediaId]: noteText };
+    proj.updatedAt = Date.now();
+    pStore.put(proj);
+  }
+  await txDone(tx);
+  return proj ? proj.mediaNotes : null;
 }
 
 export async function saveProjectMediaOrder(projectId, orderedIds) {
@@ -182,17 +223,11 @@ export async function saveProjectMediaOrder(projectId, orderedIds) {
 }
 
 export async function updateMedia(mediaItem) {
-  // Materialize a fresh in-memory Blob before put() to avoid WebKit IDB Blob clone bugs on iOS Safari
-  const record = { ...mediaItem };
-  if (record.blob && typeof record.blob.arrayBuffer === 'function') {
-    const buf = await record.blob.arrayBuffer();
-    record.blob = new Blob([buf], { type: record.blob.type || record.mimeType || 'image/jpeg' });
-  }
+  const record = await prepareMediaRecordForStore(mediaItem);
   const db = await openDB();
   const tx = db.transaction('media', 'readwrite');
   tx.objectStore('media').put(record);
   await txDone(tx);
-  mediaItem.blob = record.blob;
   return mediaItem;
 }
 
@@ -205,9 +240,17 @@ export async function deleteMedia(mediaId) {
   if (existing && existing.projectId) {
     const pStore = tx.objectStore('projects');
     const proj = await reqPromise(pStore.get(existing.projectId));
-    if (proj && Array.isArray(proj.mediaOrder)) {
-      proj.mediaOrder = proj.mediaOrder.filter((id) => id !== mediaId);
-      pStore.put(proj);
+    if (proj) {
+      let changed = false;
+      if (Array.isArray(proj.mediaOrder)) {
+        proj.mediaOrder = proj.mediaOrder.filter((id) => id !== mediaId);
+        changed = true;
+      }
+      if (proj.mediaNotes && Object.prototype.hasOwnProperty.call(proj.mediaNotes, mediaId)) {
+        delete proj.mediaNotes[mediaId];
+        changed = true;
+      }
+      if (changed) pStore.put(proj);
     }
   }
   await txDone(tx);
@@ -231,8 +274,13 @@ export async function setSetting(key, value) {
 // Backup / Restore helpers
 export async function getAllMedia() {
   const db = await openDB();
-  const tx = db.transaction('media', 'readonly');
-  return reqPromise(tx.objectStore('media').getAll());
+  const tx = db.transaction(['media', 'projects'], 'readonly');
+  const [rawItems, projects] = await Promise.all([
+    reqPromise(tx.objectStore('media').getAll()),
+    reqPromise(tx.objectStore('projects').getAll())
+  ]);
+  const projMap = new Map(projects.map((p) => [p.id, p]));
+  return rawItems.map((it) => hydrateMediaItem(it, projMap.get(it.projectId)));
 }
 
 export async function getAllSettings() {
@@ -242,6 +290,12 @@ export async function getAllSettings() {
 }
 
 export async function importBackupRecords({ projects = [], media = [], settings = [] }, mode = 'merge') {
+  const preparedMedia = [];
+  for (const m of media) {
+    if (m && m.id && m.projectId) {
+      preparedMedia.push(await prepareMediaRecordForStore({ ...m }));
+    }
+  }
   const db = await openDB();
   const tx = db.transaction(['projects', 'media', 'settings'], 'readwrite');
   const pStore = tx.objectStore('projects');
@@ -256,8 +310,8 @@ export async function importBackupRecords({ projects = [], media = [], settings 
   for (const p of projects) {
     if (p && p.id) pStore.put(p);
   }
-  for (const m of media) {
-    if (m && m.id && m.projectId) mStore.put(m);
+  for (const m of preparedMedia) {
+    mStore.put(m);
   }
   for (const s of settings) {
     if (s && s.key !== undefined) sStore.put(s);

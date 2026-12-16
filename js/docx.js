@@ -304,35 +304,92 @@ export async function generateProjectDocx(project, mediaItems, options = {}, onP
     }
   }
 
-  for (let i = 0; i < images.length; i++) {
-    const item = images[i];
-    if (photosPerPage === 2 && i > 0 && i % 2 === 0) {
-      bodyParts.push(wPageBreak());
-    } else if (photosPerPage === 1 && i > 0) {
-      bodyParts.push(wPageBreak());
+  if (photosPerPage === 4 || photosPerPage === 8) {
+    const perPage = photosPerPage;
+    const maxW = 8.0;
+    const maxH = photosPerPage === 8 ? 4.8 : 10.4;
+
+    for (let pStart = 0; pStart < images.length; pStart += perPage) {
+      if (pStart > 0) bodyParts.push(wPageBreak());
+      const pageItems = images.slice(pStart, pStart + perPage);
+      const rowXmls = [];
+
+      for (let r = 0; r < pageItems.length; r += 2) {
+        const pair = [pageItems[r], pageItems[r + 1]];
+        const cells = [];
+
+        for (let c = 0; c < 2; c++) {
+          const item = pair[c];
+          const globalIdx = pStart + r + c;
+          if (!item) {
+            cells.push(`<w:tc><w:tcPr><w:tcW w:w="4819" w:type="dxa"/></w:tcPr>${wParagraph(' ', { spaceAfter: 0 })}</w:tc>`);
+            continue;
+          }
+          let inner = wParagraph(`ẢNH #${globalIdx + 1}`, {
+            bold: true,
+            sizeHalfPt: photosPerPage === 8 ? 18 : 20,
+            color: '1D4ED8',
+            spaceBefore: 0,
+            spaceAfter: 30
+          });
+          try {
+            const { bytes, width, height } = await renderStampedJpegBytes(item, project);
+            const ref = registerImage(bytes, 'jpg', 'image/jpeg');
+            const { cx, cy } = fitEmu(width, height, maxW, maxH);
+            inner += wDrawingParagraph(ref.rId, ref.docPrId, ref.fileName, cx, cy, 40);
+          } catch (err) {
+            console.warn('Image DOCX grid embed error:', err);
+          }
+          cells.push(`<w:tc><w:tcPr><w:tcW w:w="4819" w:type="dxa"/></w:tcPr>${inner}</w:tc>`);
+          tick(`Đang chèn ảnh ${globalIdx + 1}/${images.length}...`);
+        }
+        rowXmls.push(`<w:tr>${cells.join('')}</w:tr>`);
+      }
+
+      bodyParts.push(`<w:tbl>
+        <w:tblPr>
+          <w:tblW w:w="9638" w:type="dxa"/>
+          <w:tblBorders>
+            <w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/>
+            <w:insideH w:val="none"/><w:insideV w:val="none"/>
+          </w:tblBorders>
+          <w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>
+        </w:tblPr>
+        <w:tblGrid><w:gridCol w:w="4819"/><w:gridCol w:w="4819"/></w:tblGrid>
+        ${rowXmls.join('')}
+      </w:tbl>`);
     }
+  } else {
+    for (let i = 0; i < images.length; i++) {
+      const item = images[i];
+      if (photosPerPage === 2 && i > 0 && i % 2 === 0) {
+        bodyParts.push(wPageBreak());
+      } else if (photosPerPage === 1 && i > 0) {
+        bodyParts.push(wPageBreak());
+      }
 
-    bodyParts.push(
-      wParagraph(`ẢNH HIỆN TRƯỜNG #${i + 1}`, {
-        bold: true,
-        sizeHalfPt: 22,
-        color: '1D4ED8',
-        spaceBefore: photosPerPage === 2 && i % 2 === 1 ? 140 : 0,
-        spaceAfter: 60
-      })
-    );
+      bodyParts.push(
+        wParagraph(`ẢNH HIỆN TRƯỜNG #${i + 1}`, {
+          bold: true,
+          sizeHalfPt: 22,
+          color: '1D4ED8',
+          spaceBefore: photosPerPage === 2 && i % 2 === 1 ? 140 : 0,
+          spaceAfter: 60
+        })
+      );
 
-    try {
-      const { bytes, width, height } = await renderStampedJpegBytes(item, project);
-      const ref = registerImage(bytes, 'jpg', 'image/jpeg');
-      const maxH = photosPerPage === 2 ? 10.6 : 22.5;
-      const { cx, cy } = fitEmu(width, height, 16.6, maxH);
-      bodyParts.push(wDrawingParagraph(ref.rId, ref.docPrId, ref.fileName, cx, cy, 80));
-    } catch (err) {
-      console.warn('Image DOCX embed error:', err);
+      try {
+        const { bytes, width, height } = await renderStampedJpegBytes(item, project);
+        const ref = registerImage(bytes, 'jpg', 'image/jpeg');
+        const maxH = photosPerPage === 2 ? 10.6 : 22.5;
+        const { cx, cy } = fitEmu(width, height, 16.6, maxH);
+        bodyParts.push(wDrawingParagraph(ref.rId, ref.docPrId, ref.fileName, cx, cy, 80));
+      } catch (err) {
+        console.warn('Image DOCX embed error:', err);
+      }
+
+      tick(`Đang chèn ảnh ${i + 1}/${images.length}...`);
     }
-
-    tick(`Đang chèn ảnh ${i + 1}/${images.length}...`);
   }
 
   onProgress(1, 'Đang đóng gói file Word (.docx)...');

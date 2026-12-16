@@ -224,6 +224,8 @@
                 <button class="tool-btn" data-tool="rect" title="Hình chữ nhật">▭ Khung</button>
                 <button class="tool-btn" data-tool="circle" title="Đường tròn">◯ Tròn</button>
                 <button class="tool-btn" data-tool="arrow" title="Mũi tên">↗ Mũi tên</button>
+                <button class="tool-btn" data-tool="door" title="Chèn cửa đi">🚪 Cửa đi</button>
+                <button class="tool-btn" data-tool="window" title="Chèn cửa sổ">🪟 Cửa sổ</button>
                 <button class="tool-btn" data-tool="text" title="Chèn chữ kích thước">T Chữ</button>
                 <button class="tool-btn" data-tool="eraser" title="Tẩy">🧹 Tẩy</button>
                 <button class="tool-btn" data-tool="pan" title="Kéo di chuyển khi phóng to">✋ Kéo</button>
@@ -251,6 +253,29 @@
                   <button id="btn-sketch-undo" type="button" class="chip-btn btn-sketch-undo-any" title="Hoàn tác">↩</button>
                   <button id="btn-sketch-redo" type="button" class="chip-btn btn-sketch-redo-any" title="Làm lại">↪</button>
                   <button id="btn-sketch-clear" type="button" class="chip-btn btn-clear-any danger-text" title="Xóa hết">Xóa</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="sketch-inline-symbol-slot">
+              <div id="sketch-symbol-bar" class="sketch-symbol-bar hidden">
+                <div class="sym-row">
+                  <span id="sym-title" class="sym-title">🚪 Chỉnh cửa đi (kéo để dời)</span>
+                  <div class="sym-actions-end">
+                    <button id="btn-sym-commit" type="button" class="btn btn-sm btn-primary">✓ Đặt xong</button>
+                    <button id="btn-sym-cancel" type="button" class="btn btn-sm btn-danger">✕</button>
+                  </div>
+                </div>
+                <div class="sym-controls">
+                  <span id="sym-door-opts" class="sym-door-opts">
+                    <button id="btn-sym-leaves" type="button" class="chip-btn">1 cánh</button>
+                    <button id="btn-sym-swing" type="button" class="chip-btn">⇄ Đổi chiều mở</button>
+                    <button id="btn-sym-hinge" type="button" class="chip-btn">↔ Đảo bản lề</button>
+                  </span>
+                  <button id="btn-sym-rot-left" type="button" class="chip-btn">↺ 45°</button>
+                  <button id="btn-sym-rot-right" type="button" class="chip-btn">↻ 45°</button>
+                  <button id="btn-sym-smaller" type="button" class="chip-btn">− Nhỏ</button>
+                  <button id="btn-sym-larger" type="button" class="chip-btn">+ To</button>
                 </div>
               </div>
             </div>
@@ -484,6 +509,8 @@
           <select id="pdf-opt-layout">
             <option value="1">1 ảnh / trang (Lớn, rõ nét chi tiết)</option>
             <option value="2">2 ảnh / trang (Gọn, tiết kiệm trang)</option>
+            <option value="4">4 ảnh / trang (Lưới 2×2)</option>
+            <option value="8">8 ảnh / trang (Lưới 2×4, tổng hợp nhanh)</option>
           </select>
         </div>
 
@@ -589,6 +616,7 @@
 
       <!-- Translucent Bottom Floating Toolbar -->
       <div class="sketch-float-bottom">
+        <div id="sketch-full-symbol-slot"></div>
         <div class="glass-tool-strip">
           <button class="tool-btn glass-tool active" data-tool="pen">✏️ Vẽ</button>
           <button class="tool-btn glass-tool" data-tool="line">📏 Thẳng</button>
@@ -596,6 +624,8 @@
           <button class="tool-btn glass-tool" data-tool="rect">▭ Khung</button>
           <button class="tool-btn glass-tool" data-tool="circle">◯ Tròn</button>
           <button class="tool-btn glass-tool" data-tool="arrow">↗ Mũi tên</button>
+          <button class="tool-btn glass-tool" data-tool="door">🚪 Cửa đi</button>
+          <button class="tool-btn glass-tool" data-tool="window">🪟 Cửa sổ</button>
           <button class="tool-btn glass-tool" data-tool="text">T Chữ</button>
           <button class="tool-btn glass-tool" data-tool="eraser">🧹 Tẩy</button>
           <button class="tool-btn glass-tool" data-tool="pan">✋ Kéo</button>

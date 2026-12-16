@@ -7,6 +7,7 @@ import {
   getMediaByProject,
   getMediaCountsByProject,
   saveMedia,
+  saveMediaNote,
   saveProjectMediaOrder,
   updateMedia,
   deleteMedia,
@@ -25,6 +26,7 @@ import {
   rotateImageBlob
 } from './camera.js';
 import { createStampedPhotoFile } from './stamp.js';
+import { extractMediaMetadataFromFile } from './exif.js';
 import { createBackupFile, parseBackupJsonText } from './backup.js';
 import { generateProjectPdf } from './pdf.js';
 import { generateProjectDocx } from './docx.js';
@@ -442,6 +444,10 @@ async function flushPendingProjectEdits() {
     state.currentProject.notes = $('input-project-notes').value;
     dirty = true;
   }
+  if (sketchPad.pendingSymbol || sketchPad.curveState) {
+    sketchPad._cancelPendingCurve();
+    sketchPad.commitPendingSymbol();
+  }
   if (sketchSaveTimer) {
     clearTimeout(sketchSaveTimer);
     sketchSaveTimer = null;
@@ -848,18 +854,18 @@ async function resolveCaptureMetadata() {
   return { lat, lng, accuracy, location };
 }
 
-async function saveProcessedMedia(processed, noteText = '') {
-  const meta = await resolveCaptureMetadata();
+async function saveProcessedMedia(processed, noteText = '', metaOverride = null) {
+  const meta = metaOverride || (await resolveCaptureMetadata());
   const item = {
     id: uid('med'),
     projectId: state.currentProject.id,
     projectName: state.currentProject.name,
-    location: meta.location,
-    lat: meta.lat,
-    lng: meta.lng,
-    accuracy: meta.accuracy,
+    location: meta.location || '',
+    lat: meta.lat ?? null,
+    lng: meta.lng ?? null,
+    accuracy: meta.accuracy ?? null,
     note: noteText,
-    capturedAt: Date.now(),
+    capturedAt: meta.capturedAt || Date.now(),
     ...processed
   };
   await saveMedia(item);
@@ -884,15 +890,48 @@ async function saveProcessedMedia(processed, noteText = '') {
   return item;
 }
 
-async function storeCapturedFiles(fileArray, stayOnCapture = false) {
+async function resolveImportedFileMetadata(file) {
+  const isVideo =
+    (file.type && file.type.startsWith('video/')) ||
+    /\.(mp4|mov|m4v|webm|3gp)$/i.test(file.name || '');
+  const exif = await extractMediaMetadataFromFile(file, isVideo);
+  const capturedAt = exif?.capturedAt || file.lastModified || Date.now();
+
+  if (exif && typeof exif.lat === 'number' && typeof exif.lng === 'number') {
+    const location = state.settings.autoGeocode
+      ? (await gps.reverseGeocode(exif.lat, exif.lng)) || ''
+      : '';
+    return {
+      lat: exif.lat,
+      lng: exif.lng,
+      accuracy: exif.accuracy ?? null,
+      location,
+      capturedAt
+    };
+  }
+
+  return {
+    lat: null,
+    lng: null,
+    accuracy: null,
+    location: '',
+    capturedAt
+  };
+}
+
+async function storeCapturedFiles(fileArray, stayOnCapture = false, isLibraryImport = false) {
   if (!state.currentProject || !fileArray || fileArray.length === 0) return;
-  showToast('Đang lưu ảnh/video & gắn tọa độ...');
+  showToast(isLibraryImport ? 'Đang nhập ảnh & đọc tọa độ EXIF...' : 'Đang lưu ảnh/video & gắn tọa độ...');
 
   const noteText = ($('input-next-capture-note').value || '').trim();
   const savedItems = [];
+  let exifGpsCount = 0;
+
   for (const f of fileArray) {
+    const metaOverride = isLibraryImport ? await resolveImportedFileMetadata(f) : null;
+    if (metaOverride && typeof metaOverride.lat === 'number') exifGpsCount += 1;
     const processed = await processCapturedFile(f);
-    savedItems.push(await saveProcessedMedia(processed, noteText));
+    savedItems.push(await saveProcessedMedia(processed, noteText, metaOverride));
   }
 
   $('input-next-capture-note').value = '';
@@ -907,6 +946,12 @@ async function storeCapturedFiles(fileArray, stayOnCapture = false) {
     }
   } else if (stayOnCapture) {
     showToast(`✓ Đã lưu ${savedItems.length} mục — Sẵn sàng chụp/quay tiếp`);
+  } else if (isLibraryImport) {
+    showToast(
+      exifGpsCount > 0
+        ? `Đã nhập ${savedItems.length} mục (${exifGpsCount} mục có GPS gốc từ ảnh)`
+        : `Đã nhập ${savedItems.length} mục (ảnh chưa có dữ liệu GPS gốc)`
+    );
   } else {
     showToast(`Đã lưu ${savedItems.length} mục vào dự án`);
   }
@@ -955,7 +1000,7 @@ $('input-native-video').addEventListener('change', async (e) => {
 $('input-library-files').addEventListener('change', async (e) => {
   const files = Array.from(e.target.files || []);
   e.target.value = '';
-  if (files.length) await storeCapturedFiles(files, false);
+  if (files.length) await storeCapturedFiles(files, false, true);
 });
 
 // ==================== LIVE WEB CAMERA ====================
@@ -1300,7 +1345,8 @@ function showViewerAtIndex(idx) {
   vidEl.removeAttribute('src');
 
   if (state.activeViewerUrl) URL.revokeObjectURL(state.activeViewerUrl);
-  state.activeViewerUrl = URL.createObjectURL(item.blob);
+  state.activeViewerUrl =
+    item.blob && item.blob.size > 0 ? URL.createObjectURL(item.blob) : null;
 
   resetViewerZoom(false);
 
@@ -1313,14 +1359,14 @@ function showViewerAtIndex(idx) {
     imgEl.classList.add('hidden');
     imgEl.removeAttribute('src');
     vidEl.classList.remove('hidden');
-    vidEl.src = state.activeViewerUrl;
+    if (state.activeViewerUrl) vidEl.src = state.activeViewerUrl;
     $('viewer-type-badge').textContent = 'VIDEO';
     stampedBtn.classList.add('hidden');
     rotateRow.classList.add('hidden');
   } else {
     vidEl.classList.add('hidden');
     imgEl.classList.remove('hidden');
-    imgEl.src = state.activeViewerUrl;
+    imgEl.src = state.activeViewerUrl || item.thumbDataUrl || '';
     $('viewer-type-badge').textContent = 'ẢNH';
     stampedBtn.classList.remove('hidden');
     rotateRow.classList.remove('hidden');
@@ -1590,8 +1636,8 @@ async function rotateCurrentViewerImage(deg) {
     await updateMedia(item);
 
     if (state.activeViewerUrl) URL.revokeObjectURL(state.activeViewerUrl);
-    state.activeViewerUrl = URL.createObjectURL(blob);
-    $('viewer-img').src = state.activeViewerUrl;
+    state.activeViewerUrl = item.blob ? URL.createObjectURL(item.blob) : null;
+    $('viewer-img').src = state.activeViewerUrl || item.thumbDataUrl || '';
     resetViewerZoom(false);
     renderMediaGrid();
     showToast('Đã xoay & lưu ảnh');
@@ -1603,10 +1649,22 @@ async function rotateCurrentViewerImage(deg) {
 $('btn-viewer-rotate-left').addEventListener('click', () => rotateCurrentViewerImage(-90));
 $('btn-viewer-rotate-right').addEventListener('click', () => rotateCurrentViewerImage(90));
 
+$('viewer-img').addEventListener('error', () => {
+  const item = state.activeViewerItem;
+  if (item && item.thumbDataUrl && $('viewer-img').src !== item.thumbDataUrl) {
+    $('viewer-img').src = item.thumbDataUrl;
+  }
+});
+
 $('btn-viewer-save-note').addEventListener('click', async () => {
-  if (!state.activeViewerItem) return;
-  state.activeViewerItem.note = $('viewer-note-input').value.trim();
-  await updateMedia(state.activeViewerItem);
+  if (!state.activeViewerItem || !state.currentProject) return;
+  const noteText = $('viewer-note-input').value.trim();
+  state.activeViewerItem.note = noteText;
+  state.currentProject.mediaNotes = {
+    ...(state.currentProject.mediaNotes || {}),
+    [state.activeViewerItem.id]: noteText
+  };
+  await saveMediaNote(state.currentProject.id, state.activeViewerItem.id, noteText);
   showToast('Đã lưu ghi chú ảnh');
 });
 
@@ -1674,6 +1732,21 @@ const sketchPad = new SketchPad($('sketch-canvas'), {
   },
   onHint: (msg) => {
     if (msg) showToast(msg, 3500);
+  },
+  onSymbolChange: (sym) => {
+    const bar = $('sketch-symbol-bar');
+    if (!sym) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    const isDoor = sym.type === 'door';
+    $('sym-title').textContent = isDoor ? '🚪 Cửa đi (kéo để dời vị trí)' : '🪟 Cửa sổ (kéo để dời vị trí)';
+    $('sym-door-opts').classList.toggle('hidden', !isDoor);
+    if (isDoor) {
+      $('btn-sym-leaves').textContent = sym.leaves === 2 ? '2 cánh' : '1 cánh';
+      $('btn-sym-hinge').classList.toggle('hidden', sym.leaves === 2);
+    }
   },
   onChange: () => {
     if (!state.currentProject) return;
@@ -1753,11 +1826,51 @@ qsa('.btn-grid-any').forEach((btn) => {
   });
 });
 
+$('btn-sym-leaves').addEventListener('click', () => {
+  sketchPad.updatePendingSymbol((s) => {
+    s.leaves = s.leaves === 2 ? 1 : 2;
+  });
+});
+$('btn-sym-swing').addEventListener('click', () => {
+  sketchPad.updatePendingSymbol((s) => {
+    s.swingDir = s.swingDir < 0 ? 1 : -1;
+  });
+});
+$('btn-sym-hinge').addEventListener('click', () => {
+  sketchPad.updatePendingSymbol((s) => {
+    s.hingeSide = s.hingeSide < 0 ? 1 : -1;
+  });
+});
+$('btn-sym-rot-left').addEventListener('click', () => {
+  sketchPad.updatePendingSymbol((s) => {
+    s.angleDeg = (s.angleDeg - 45 + 360) % 360;
+  });
+});
+$('btn-sym-rot-right').addEventListener('click', () => {
+  sketchPad.updatePendingSymbol((s) => {
+    s.angleDeg = (s.angleDeg + 45) % 360;
+  });
+});
+$('btn-sym-smaller').addEventListener('click', () => {
+  sketchPad.updatePendingSymbol((s) => {
+    s.width = Math.max(44, s.width - 16);
+  });
+});
+$('btn-sym-larger').addEventListener('click', () => {
+  sketchPad.updatePendingSymbol((s) => {
+    s.width = Math.min(340, s.width + 16);
+  });
+});
+$('btn-sym-commit').addEventListener('click', () => sketchPad.commitPendingSymbol());
+$('btn-sym-cancel').addEventListener('click', () => sketchPad.cancelPendingSymbol());
+
 $('btn-sketch-fullscreen').addEventListener('click', () => {
   sketchPad._cancelPendingCurve();
+  sketchPad.commitPendingSymbol();
   const wrap = $('sketch-board-wrap');
   wrap.classList.add('is-fullscreen');
   $('sketch-full-stage').appendChild(wrap);
+  $('sketch-full-symbol-slot').appendChild($('sketch-symbol-bar'));
   openModal('modal-sketch-full');
   requestAnimationFrame(() => {
     sketchPad.fitSheetToViewport();
@@ -1767,9 +1880,11 @@ $('btn-sketch-fullscreen').addEventListener('click', () => {
 
 $('btn-sketch-exit-full').addEventListener('click', () => {
   sketchPad._cancelPendingCurve();
+  sketchPad.commitPendingSymbol();
   const wrap = $('sketch-board-wrap');
   wrap.classList.remove('is-fullscreen');
   $('sketch-inline-slot').appendChild(wrap);
+  $('sketch-inline-symbol-slot').appendChild($('sketch-symbol-bar'));
   closeModal('modal-sketch-full');
   requestAnimationFrame(() => {
     sketchPad.fitSheetToViewport();
@@ -1779,6 +1894,7 @@ $('btn-sketch-exit-full').addEventListener('click', () => {
 
 $('btn-save-sketch-photo').addEventListener('click', async () => {
   sketchPad._cancelPendingCurve();
+  sketchPad.commitPendingSymbol();
   if (!state.currentProject || sketchPad.isBlank()) {
     showToast('Sơ đồ đang trống');
     return;
@@ -1838,6 +1954,8 @@ $('btn-generate-pdf').addEventListener('click', async () => {
 
   try {
     await state.orderSaveQueue;
+    sketchPad._cancelPendingCurve();
+    sketchPad.commitPendingSymbol();
     // Ensure latest notes & sketch are synced into project object
     state.currentProject.notes = $('input-project-notes').value;
     state.currentProject.sketchDataUrl = sketchPad.isBlank()

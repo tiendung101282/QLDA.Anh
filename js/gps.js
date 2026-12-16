@@ -3,8 +3,7 @@ export class GPSManager {
     this.latest = null; // { lat, lng, accuracy, timestamp }
     this.watchId = null;
     this.listeners = new Set();
-    this.lastGeocodeKey = null;
-    this.lastGeocodeAddress = null;
+    this.geocodeCache = new Map();
     this.status = 'idle'; // idle | locating | ready | error | unsupported
     this.errorMsg = '';
   }
@@ -135,8 +134,8 @@ export class GPSManager {
   async reverseGeocode(lat, lng) {
     if (typeof lat !== 'number' || typeof lng !== 'number') return null;
     const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
-    if (key === this.lastGeocodeKey && this.lastGeocodeAddress) {
-      return this.lastGeocodeAddress;
+    if (this.geocodeCache.has(key)) {
+      return this.geocodeCache.get(key);
     }
     if (!navigator.onLine) return null;
 
@@ -161,8 +160,11 @@ export class GPSManager {
       ].filter(Boolean);
       const formatted = parts.length > 0 ? [...new Set(parts)].join(', ') : (data.display_name || null);
       if (formatted) {
-        this.lastGeocodeKey = key;
-        this.lastGeocodeAddress = formatted;
+        if (this.geocodeCache.size >= 50) {
+          const firstKey = this.geocodeCache.keys().next().value;
+          this.geocodeCache.delete(firstKey);
+        }
+        this.geocodeCache.set(key, formatted);
       }
       return formatted;
     } catch {

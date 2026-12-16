@@ -1,4 +1,4 @@
-const CACHE_NAME = 'field-cam-v15';
+const CACHE_NAME = 'field-cam-v17';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './icons/icon-512.png',
   './js/db.js',
   './js/gps.js',
+  './js/exif.js',
   './js/sketch.js',
   './js/camera.js',
   './js/stamp.js',

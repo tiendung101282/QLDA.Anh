@@ -369,26 +369,43 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
   }
 
   // 2. Photo Pages (with Style 3 metadata stamped directly at bottom edge of photo)
-  if (photosPerPage === 2) {
-    for (let i = 0; i < images.length; i += 2) {
+  const gridConfigs = {
+    2: { cols: 1, rows: 2, gapX: 0, gapY: 28, labelFont: 22, labelH: 34 },
+    4: { cols: 2, rows: 2, gapX: 28, gapY: 28, labelFont: 20, labelH: 30 },
+    8: { cols: 2, rows: 4, gapX: 24, gapY: 18, labelFont: 17, labelH: 24 }
+  };
+  const gridCfg = gridConfigs[photosPerPage];
+
+  if (gridCfg) {
+    const { cols, rows, gapX, gapY, labelFont, labelH } = gridCfg;
+    const perPage = cols * rows;
+    const startX = 60;
+    const startY = 44;
+    const availW = PAGE_W_PX - 120;
+    const availH = PAGE_H_PX - 134;
+    const cellW = (availW - gapX * (cols - 1)) / cols;
+    const cellH = (availH - gapY * (rows - 1)) / rows;
+
+    for (let i = 0; i < images.length; i += perPage) {
       const { canvas, ctx } = makeCanvas();
-      const pair = [images[i], images[i + 1]].filter(Boolean);
+      const pageItems = images.slice(i, i + perPage);
 
-      for (let slot = 0; slot < pair.length; slot++) {
-        const item = pair[slot];
-        const slotY = slot === 0 ? 48 : 856;
-        const slotH = 780;
+      for (let slot = 0; slot < pageItems.length; slot++) {
+        const item = pageItems[slot];
+        const col = slot % cols;
+        const row = Math.floor(slot / cols);
+        const cellX = startX + col * (cellW + gapX);
+        const cellY = startY + row * (cellH + gapY);
 
-        // Small header label above photo
         ctx.fillStyle = '#1d4ed8';
-        ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.font = `700 ${labelFont}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
         ctx.textAlign = 'left';
-        ctx.fillText(`ẢNH HIỆN TRƯỜNG #${i + slot + 1}`, 60, slotY + 24);
+        ctx.fillText(`ẢNH #${i + slot + 1}`, cellX, cellY + labelFont);
 
-        const imgBoxX = 60;
-        const imgBoxY = slotY + 38;
-        const imgBoxW = PAGE_W_PX - 120;
-        const imgBoxH = slotH - 44;
+        const imgBoxX = cellX;
+        const imgBoxY = cellY + labelH;
+        const imgBoxW = cellW;
+        const imgBoxH = cellH - labelH;
 
         try {
           const img = await loadMediaImage(item);
