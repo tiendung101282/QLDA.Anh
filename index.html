@@ -330,8 +330,10 @@
   <!-- ==================== MODAL: LIVE WEB CAMERA ==================== -->
   <div id="modal-live-cam" class="modal modal-fullscreen hidden" role="dialog" aria-modal="true">
     <div class="live-cam-shell">
-      <div class="live-cam-stage">
-        <video id="live-cam-video" playsinline autoplay muted></video>
+      <div id="live-cam-stage" class="live-cam-stage">
+        <div id="cam-frame-box" class="cam-frame-box">
+          <video id="live-cam-video" playsinline autoplay muted></video>
+        </div>
         <div id="cam-flash" class="cam-flash"></div>
         <div id="cam-rec-badge" class="rec-badge hidden">● REC <span id="cam-rec-timer">00:00</span></div>
       </div>
@@ -346,6 +348,12 @@
       </div>
 
       <div class="live-cam-controls">
+        <div id="cam-ratio-bar" class="cam-ratio-bar" role="group" aria-label="Tỷ lệ khung ảnh">
+          <button type="button" class="cam-ratio-btn active" data-ratio="full">Gốc</button>
+          <button type="button" class="cam-ratio-btn" data-ratio="4:3">4:3</button>
+          <button type="button" class="cam-ratio-btn" data-ratio="16:9">16:9</button>
+          <button type="button" class="cam-ratio-btn" data-ratio="1:1">1:1</button>
+        </div>
         <div class="cam-mode-switch">
           <button id="cam-mode-photo" class="cam-mode-btn active" type="button">CHỤP ẢNH</button>
           <button id="cam-mode-video" class="cam-mode-btn" type="button">QUAY VIDEO</button>

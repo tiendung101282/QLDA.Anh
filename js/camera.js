@@ -164,17 +164,45 @@ export class LiveCameraController {
     }
   }
 
+  static computeCropRect(vw, vh, ratioKey = 'full') {
+    const safeW = vw || 1280;
+    const safeH = vh || 720;
+    if (!ratioKey || ratioKey === 'full') {
+      return { sx: 0, sy: 0, sw: safeW, sh: safeH, aspect: safeW / safeH };
+    }
+    const isPortrait = safeH > safeW;
+    let target = safeW / safeH;
+    if (ratioKey === '4:3') target = isPortrait ? 3 / 4 : 4 / 3;
+    else if (ratioKey === '16:9') target = isPortrait ? 9 / 16 : 16 / 9;
+    else if (ratioKey === '1:1') target = 1;
+
+    const current = safeW / safeH;
+    let sw = safeW;
+    let sh = safeH;
+    let sx = 0;
+    let sy = 0;
+    if (current > target + 0.001) {
+      sw = Math.max(1, Math.round(safeH * target));
+      sx = Math.round((safeW - sw) / 2);
+    } else if (current < target - 0.001) {
+      sh = Math.max(1, Math.round(safeW / target));
+      sy = Math.round((safeH - sh) / 2);
+    }
+    return { sx, sy, sw, sh, aspect: sw / sh };
+  }
+
   /**
-   * Captures a clean photo (NO metadata watermark) directly from the live stream.
+   * Captures a clean photo (NO metadata watermark) matching the selected viewfinder aspect ratio.
    */
-  async snapCleanPhoto() {
+  async snapCleanPhoto(ratioKey = 'full') {
     const vw = this.videoEl.videoWidth || 1280;
     const vh = this.videoEl.videoHeight || 720;
+    const { sx, sy, sw, sh } = LiveCameraController.computeCropRect(vw, vh, ratioKey);
     const c = document.createElement('canvas');
-    c.width = vw;
-    c.height = vh;
+    c.width = sw;
+    c.height = sh;
     const ctx = c.getContext('2d');
-    ctx.drawImage(this.videoEl, 0, 0, vw, vh);
+    ctx.drawImage(this.videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
     const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', 0.93));
     const thumbDataUrl = c.toDataURL('image/jpeg', 0.78);
     return {

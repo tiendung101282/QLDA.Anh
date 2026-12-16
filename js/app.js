@@ -46,6 +46,7 @@ const state = {
     autoGeocode: true
   },
   camMode: 'photo', // photo | video
+  camRatio: 'full', // full | 4:3 | 16:9 | 1:1
   isRecording: false,
   recStartAt: 0,
   recTimerId: null,
@@ -842,6 +843,38 @@ function flashLiveCamera() {
   setTimeout(() => el.classList.remove('active'), 110);
 }
 
+function updateCamFrameBox() {
+  const stage = $('live-cam-stage');
+  const box = $('cam-frame-box');
+  const video = $('live-cam-video');
+  if (!stage || !box || !video) return;
+
+  const stageW = stage.clientWidth;
+  const stageH = stage.clientHeight;
+  if (stageW <= 0 || stageH <= 0) return;
+
+  const vw = video.videoWidth || stageW;
+  const vh = video.videoHeight || stageH;
+  const ratioKey = state.camMode === 'video' ? 'full' : state.camRatio;
+  const { aspect } = LiveCameraController.computeCropRect(vw, vh, ratioKey);
+
+  let boxW = stageW;
+  let boxH = boxW / aspect;
+  if (boxH > stageH) {
+    boxH = stageH;
+    boxW = boxH * aspect;
+  }
+  box.style.width = `${Math.round(boxW)}px`;
+  box.style.height = `${Math.round(boxH)}px`;
+}
+
+$('live-cam-video').addEventListener('loadedmetadata', updateCamFrameBox);
+window.addEventListener('resize', () => {
+  if (!$('modal-live-cam').classList.contains('hidden')) {
+    updateCamFrameBox();
+  }
+});
+
 async function startLiveCamera(mode = 'photo') {
   state.camMode = mode;
   state.camSessionCount = 0;
@@ -849,8 +882,10 @@ async function startLiveCamera(mode = 'photo') {
   updateCamModeUI();
   updateLiveCamSessionUI();
   openModal('modal-live-cam');
+  updateCamFrameBox();
   try {
     await liveCam.start();
+    updateCamFrameBox();
   } catch (err) {
     closeModal('modal-live-cam');
     showToast(err.message || 'Không mở được camera. Hãy dùng Camera gốc iPhone.');
@@ -869,7 +904,17 @@ function updateCamModeUI() {
   $('cam-mode-photo').classList.toggle('active', state.camMode === 'photo');
   $('cam-mode-video').classList.toggle('active', state.camMode === 'video');
   $('btn-cam-shutter').classList.toggle('video-mode', state.camMode === 'video');
+  $('cam-ratio-bar').classList.toggle('hidden', state.camMode === 'video');
+  updateCamFrameBox();
 }
+
+qsa('.cam-ratio-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.camRatio = btn.dataset.ratio || 'full';
+    qsa('.cam-ratio-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    updateCamFrameBox();
+  });
+});
 
 $('btn-live-web-cam').addEventListener('click', () => startLiveCamera('photo'));
 $('btn-cam-close').addEventListener('click', () => closeModal('modal-live-cam'));
@@ -907,7 +952,7 @@ $('btn-cam-shutter').addEventListener('click', async () => {
   if (state.camMode === 'photo') {
     flashLiveCamera();
     const noteText = ($('input-next-capture-note').value || '').trim();
-    const processed = await liveCam.snapCleanPhoto();
+    const processed = await liveCam.snapCleanPhoto(state.camRatio);
     state.camSessionCount += 1;
     state.camLastItem = { ...processed };
     updateLiveCamSessionUI();
