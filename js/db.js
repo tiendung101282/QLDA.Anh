@@ -77,6 +77,7 @@ export async function saveProject(project) {
     accuracy: null,
     sketchDataUrl: null,
     sketchHasGrid: true,
+    mediaOrder: null,
     ...project,
     updatedAt: now
   };
@@ -100,9 +101,25 @@ export async function deleteProject(projectId) {
 // Media
 export async function getMediaByProject(projectId) {
   const db = await openDB();
-  const tx = db.transaction('media', 'readonly');
+  const tx = db.transaction(['media', 'projects'], 'readonly');
   const idx = tx.objectStore('media').index('projectId');
-  const items = await reqPromise(idx.getAll(projectId));
+  const [items, proj] = await Promise.all([
+    reqPromise(idx.getAll(projectId)),
+    reqPromise(tx.objectStore('projects').get(projectId))
+  ]);
+
+  const orderList = Array.isArray(proj?.mediaOrder) && proj.mediaOrder.length > 0 ? proj.mediaOrder : null;
+  if (orderList) {
+    const orderMap = new Map();
+    orderList.forEach((id, i) => orderMap.set(id, i));
+    return items.sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : Number.MAX_SAFE_INTEGER;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : Number.MAX_SAFE_INTEGER;
+      if (ia !== ib) return ia - ib;
+      return (b.capturedAt || 0) - (a.capturedAt || 0);
+    });
+  }
+
   return items.sort((a, b) => {
     const oa = typeof a.sortOrder === 'number' ? a.sortOrder : -(a.capturedAt || 0);
     const ob = typeof b.sortOrder === 'number' ? b.sortOrder : -(b.capturedAt || 0);
@@ -136,51 +153,63 @@ export async function saveMedia(mediaItem) {
   const db = await openDB();
   const tx = db.transaction(['media', 'projects'], 'readwrite');
   const mStore = tx.objectStore('media');
-  if (typeof mediaItem.sortOrder !== 'number') {
-    const existing = await reqPromise(mStore.index('projectId').getAll(mediaItem.projectId));
-    const customOrders = existing
-      .map((m) => m.sortOrder)
-      .filter((v) => typeof v === 'number' && v >= 0);
-    if (customOrders.length > 0) {
-      mediaItem.sortOrder = Math.max(...customOrders) + 1;
-    } else {
-      mediaItem.sortOrder = -(mediaItem.capturedAt || Date.now());
-    }
-  }
   mStore.put(mediaItem);
   const pStore = tx.objectStore('projects');
   const proj = await reqPromise(pStore.get(mediaItem.projectId));
   if (proj) {
     proj.updatedAt = Date.now();
+    if (Array.isArray(proj.mediaOrder) && !proj.mediaOrder.includes(mediaItem.id)) {
+      proj.mediaOrder = [...proj.mediaOrder, mediaItem.id];
+    }
     pStore.put(proj);
   }
   await txDone(tx);
   return mediaItem;
 }
 
-export async function saveMediaOrder(orderedItems) {
+export async function saveProjectMediaOrder(projectId, orderedIds) {
   const db = await openDB();
-  const tx = db.transaction('media', 'readwrite');
-  const mStore = tx.objectStore('media');
-  orderedItems.forEach((item, idx) => {
-    item.sortOrder = idx;
-    mStore.put(item);
-  });
+  const tx = db.transaction('projects', 'readwrite');
+  const pStore = tx.objectStore('projects');
+  const proj = await reqPromise(pStore.get(projectId));
+  if (proj) {
+    proj.mediaOrder = [...orderedIds];
+    proj.updatedAt = Date.now();
+    pStore.put(proj);
+  }
   await txDone(tx);
+  return proj ? proj.mediaOrder : [...orderedIds];
 }
 
 export async function updateMedia(mediaItem) {
+  // Materialize a fresh in-memory Blob before put() to avoid WebKit IDB Blob clone bugs on iOS Safari
+  const record = { ...mediaItem };
+  if (record.blob && typeof record.blob.arrayBuffer === 'function') {
+    const buf = await record.blob.arrayBuffer();
+    record.blob = new Blob([buf], { type: record.blob.type || record.mimeType || 'image/jpeg' });
+  }
   const db = await openDB();
   const tx = db.transaction('media', 'readwrite');
-  tx.objectStore('media').put(mediaItem);
+  tx.objectStore('media').put(record);
   await txDone(tx);
+  mediaItem.blob = record.blob;
   return mediaItem;
 }
 
 export async function deleteMedia(mediaId) {
   const db = await openDB();
-  const tx = db.transaction('media', 'readwrite');
-  tx.objectStore('media').delete(mediaId);
+  const tx = db.transaction(['media', 'projects'], 'readwrite');
+  const mStore = tx.objectStore('media');
+  const existing = await reqPromise(mStore.get(mediaId));
+  mStore.delete(mediaId);
+  if (existing && existing.projectId) {
+    const pStore = tx.objectStore('projects');
+    const proj = await reqPromise(pStore.get(existing.projectId));
+    if (proj && Array.isArray(proj.mediaOrder)) {
+      proj.mediaOrder = proj.mediaOrder.filter((id) => id !== mediaId);
+      pStore.put(proj);
+    }
+  }
   await txDone(tx);
 }
 

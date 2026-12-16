@@ -168,9 +168,24 @@ function loadImage(src) {
 }
 
 async function renderStampedJpegBytes(item, project) {
-  const url = URL.createObjectURL(item.blob);
+  let img = null;
+  let objectUrl = null;
   try {
-    const img = await loadImage(url);
+    if (item.blob) {
+      objectUrl = URL.createObjectURL(item.blob);
+      try {
+        img = await loadImage(objectUrl);
+      } catch (err) {
+        console.warn('DOCX blob decode failed, falling back to thumbnail:', err);
+        img = null;
+      }
+    }
+    if (!img && item.thumbDataUrl) {
+      img = await loadImage(item.thumbDataUrl);
+    }
+    if (!img) {
+      throw new Error('Không đọc được dữ liệu ảnh');
+    }
     const maxDim = 1800;
     const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
     const w = Math.max(1, Math.round(img.width * scale));
@@ -192,7 +207,7 @@ async function renderStampedJpegBytes(item, project) {
       height: h
     };
   } finally {
-    URL.revokeObjectURL(url);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 }
 

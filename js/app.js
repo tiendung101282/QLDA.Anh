@@ -7,7 +7,7 @@ import {
   getMediaByProject,
   getMediaCountsByProject,
   saveMedia,
-  saveMediaOrder,
+  saveProjectMediaOrder,
   updateMedia,
   deleteMedia,
   getSetting,
@@ -39,7 +39,9 @@ const state = {
   mediaFilter: 'all',
   selectMode: false,
   reorderMode: false,
+  reorderDirty: false,
   reorderPickIndex: -1,
+  orderSaveQueue: Promise.resolve(),
   selectedIds: new Set(),
   activeViewerItem: null,
   activeViewerUrl: null,
@@ -432,6 +434,7 @@ async function openProject(projectId) {
 
 async function flushPendingProjectEdits() {
   if (!state.currentProject) return;
+  await state.orderSaveQueue;
   let dirty = false;
   if (notesSaveTimer) {
     clearTimeout(notesSaveTimer);
@@ -500,10 +503,25 @@ $('btn-toggle-select').addEventListener('click', () => {
   renderMediaGrid();
 });
 
-function setReorderMode(enabled) {
+function queueSaveMediaOrder() {
+  if (!state.currentProject) return Promise.resolve();
+  const projId = state.currentProject.id;
+  const orderedIds = state.currentMedia.map((m) => m.id);
+  state.currentProject.mediaOrder = orderedIds;
+  state.orderSaveQueue = state.orderSaveQueue
+    .then(() => saveProjectMediaOrder(projId, orderedIds))
+    .catch((err) => {
+      console.error('Save order failed:', err);
+      showToast('Không lưu được thứ tự ảnh');
+    });
+  return state.orderSaveQueue;
+}
+
+async function setReorderMode(enabled) {
   state.reorderMode = enabled;
   state.reorderPickIndex = -1;
   if (enabled) {
+    state.reorderDirty = false;
     if (state.selectMode) {
       state.selectMode = false;
       state.selectedIds.clear();
@@ -520,12 +538,18 @@ function setReorderMode(enabled) {
   $('reorder-bar').classList.toggle('hidden', !enabled);
   $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
   renderMediaGrid();
+
+  if (!enabled && state.reorderDirty) {
+    state.reorderDirty = false;
+    await queueSaveMediaOrder();
+    showToast('✓ Đã lưu thứ tự ảnh');
+  }
 }
 
 $('btn-toggle-reorder').addEventListener('click', () => setReorderMode(!state.reorderMode));
 $('btn-reorder-done').addEventListener('click', () => setReorderMode(false));
 
-async function moveMediaItem(fromIdx, toIdx) {
+function moveMediaItem(fromIdx, toIdx) {
   if (
     fromIdx < 0 ||
     toIdx < 0 ||
@@ -538,9 +562,10 @@ async function moveMediaItem(fromIdx, toIdx) {
   const [moved] = state.currentMedia.splice(fromIdx, 1);
   state.currentMedia.splice(toIdx, 0, moved);
   state.reorderPickIndex = -1;
+  state.reorderDirty = true;
   $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
   renderMediaGrid();
-  await saveMediaOrder(state.currentMedia);
+  queueSaveMediaOrder();
 }
 
 function updateSelectionCount() {
@@ -779,6 +804,9 @@ $('btn-batch-delete').addEventListener('click', async () => {
   for (const id of state.selectedIds) {
     await deleteMedia(id);
   }
+  if (Array.isArray(state.currentProject.mediaOrder)) {
+    state.currentProject.mediaOrder = state.currentProject.mediaOrder.filter((id) => !state.selectedIds.has(id));
+  }
   state.selectedIds.clear();
   state.currentMedia = await getMediaByProject(state.currentProject.id);
   updateSelectionCount();
@@ -835,6 +863,9 @@ async function saveProcessedMedia(processed, noteText = '') {
     ...processed
   };
   await saveMedia(item);
+  if (Array.isArray(state.currentProject.mediaOrder) && !state.currentProject.mediaOrder.includes(item.id)) {
+    state.currentProject.mediaOrder = [...state.currentProject.mediaOrder, item.id];
+  }
 
   // Update project's coords if it had none yet
   if (typeof state.currentProject.lat !== 'number' && typeof meta.lat === 'number') {
@@ -1594,6 +1625,9 @@ $('btn-viewer-delete').addEventListener('click', async () => {
   if (!window.confirm('Xóa ảnh/video này khỏi dự án?')) return;
   const deletedId = state.activeViewerItem.id;
   await deleteMedia(deletedId);
+  if (Array.isArray(state.currentProject.mediaOrder)) {
+    state.currentProject.mediaOrder = state.currentProject.mediaOrder.filter((id) => id !== deletedId);
+  }
   state.currentMedia = await getMediaByProject(state.currentProject.id);
   renderMediaGrid();
   state.viewerList = state.viewerList.filter((m) => m.id !== deletedId);
@@ -1803,6 +1837,7 @@ $('btn-generate-pdf').addEventListener('click', async () => {
   $('pdf-progress-text').textContent = 'Đang chuẩn bị dữ liệu...';
 
   try {
+    await state.orderSaveQueue;
     // Ensure latest notes & sketch are synced into project object
     state.currentProject.notes = $('input-project-notes').value;
     state.currentProject.sketchDataUrl = sketchPad.isBlank()

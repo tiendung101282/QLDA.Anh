@@ -207,6 +207,8 @@ async function loadMediaImage(item) {
     try {
       const img = await loadImageFromSource(url);
       return img;
+    } catch (err) {
+      console.warn('Blob image decode failed, falling back to thumbnail:', err);
     } finally {
       URL.revokeObjectURL(url);
     }
