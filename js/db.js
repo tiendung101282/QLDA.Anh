@@ -103,7 +103,12 @@ export async function getMediaByProject(projectId) {
   const tx = db.transaction('media', 'readonly');
   const idx = tx.objectStore('media').index('projectId');
   const items = await reqPromise(idx.getAll(projectId));
-  return items.sort((a, b) => (b.capturedAt || 0) - (a.capturedAt || 0));
+  return items.sort((a, b) => {
+    const oa = typeof a.sortOrder === 'number' ? a.sortOrder : -(a.capturedAt || 0);
+    const ob = typeof b.sortOrder === 'number' ? b.sortOrder : -(b.capturedAt || 0);
+    if (oa !== ob) return oa - ob;
+    return (b.capturedAt || 0) - (a.capturedAt || 0);
+  });
 }
 
 export async function getMediaCountsByProject() {
@@ -130,7 +135,19 @@ export async function getMediaCountsByProject() {
 export async function saveMedia(mediaItem) {
   const db = await openDB();
   const tx = db.transaction(['media', 'projects'], 'readwrite');
-  tx.objectStore('media').put(mediaItem);
+  const mStore = tx.objectStore('media');
+  if (typeof mediaItem.sortOrder !== 'number') {
+    const existing = await reqPromise(mStore.index('projectId').getAll(mediaItem.projectId));
+    const customOrders = existing
+      .map((m) => m.sortOrder)
+      .filter((v) => typeof v === 'number' && v >= 0);
+    if (customOrders.length > 0) {
+      mediaItem.sortOrder = Math.max(...customOrders) + 1;
+    } else {
+      mediaItem.sortOrder = -(mediaItem.capturedAt || Date.now());
+    }
+  }
+  mStore.put(mediaItem);
   const pStore = tx.objectStore('projects');
   const proj = await reqPromise(pStore.get(mediaItem.projectId));
   if (proj) {
@@ -139,6 +156,17 @@ export async function saveMedia(mediaItem) {
   }
   await txDone(tx);
   return mediaItem;
+}
+
+export async function saveMediaOrder(orderedItems) {
+  const db = await openDB();
+  const tx = db.transaction('media', 'readwrite');
+  const mStore = tx.objectStore('media');
+  orderedItems.forEach((item, idx) => {
+    item.sortOrder = idx;
+    mStore.put(item);
+  });
+  await txDone(tx);
 }
 
 export async function updateMedia(mediaItem) {

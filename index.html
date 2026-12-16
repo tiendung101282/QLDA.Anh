@@ -105,7 +105,17 @@
               <button class="pill" data-filter="image">Ảnh <span id="count-img">0</span></button>
               <button class="pill" data-filter="video">Video <span id="count-vid">0</span></button>
             </div>
-            <button id="btn-toggle-select" class="chip-btn">Chọn nhiều</button>
+            <div class="media-toolbar-right">
+              <button id="btn-toggle-reorder" class="chip-btn" type="button">⇅ Sắp xếp</button>
+              <button id="btn-toggle-select" class="chip-btn" type="button">Chọn nhiều</button>
+            </div>
+          </div>
+
+          <div id="reorder-bar" class="selection-bar reorder-bar hidden">
+            <div class="selection-head">
+              <span id="reorder-hint">Chạm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự</span>
+              <button id="btn-reorder-done" type="button" class="btn btn-sm btn-primary">✓ Xong</button>
+            </div>
           </div>
 
           <div id="selection-bar" class="selection-bar hidden">
@@ -348,11 +358,14 @@
       </div>
 
       <div class="live-cam-controls">
-        <div id="cam-ratio-bar" class="cam-ratio-bar" role="group" aria-label="Tỷ lệ khung ảnh">
-          <button type="button" class="cam-ratio-btn active" data-ratio="full">Gốc</button>
-          <button type="button" class="cam-ratio-btn" data-ratio="4:3">4:3</button>
-          <button type="button" class="cam-ratio-btn" data-ratio="16:9">16:9</button>
-          <button type="button" class="cam-ratio-btn" data-ratio="1:1">1:1</button>
+        <div class="cam-options-row">
+          <div id="cam-ratio-bar" class="cam-ratio-bar" role="group" aria-label="Tỷ lệ khung ảnh">
+            <button type="button" class="cam-ratio-btn active" data-ratio="full">Gốc</button>
+            <button type="button" class="cam-ratio-btn" data-ratio="4:3">4:3</button>
+            <button type="button" class="cam-ratio-btn" data-ratio="16:9">16:9</button>
+            <button type="button" class="cam-ratio-btn" data-ratio="1:1">1:1</button>
+          </div>
+          <button id="btn-cam-orient" type="button" class="cam-orient-pill" title="Đổi chiều ảnh chụp (Tự động / Dọc / Ngang)">📱 Dọc</button>
         </div>
         <div class="cam-mode-switch">
           <button id="cam-mode-photo" class="cam-mode-btn active" type="button">CHỤP ẢNH</button>
@@ -421,6 +434,10 @@
         <div class="viewer-note-row">
           <input id="viewer-note-input" type="text" placeholder="Thêm ghi chú riêng cho ảnh/video này..." />
           <button id="btn-viewer-save-note" class="btn btn-sm btn-secondary" type="button">Lưu</button>
+        </div>
+        <div id="viewer-rotate-row" class="viewer-rotate-row">
+          <button id="btn-viewer-rotate-left" class="btn btn-sm btn-secondary" type="button">↺ Xoay trái 90°</button>
+          <button id="btn-viewer-rotate-right" class="btn btn-sm btn-secondary" type="button">↻ Xoay phải 90°</button>
         </div>
         <div class="viewer-actions">
           <button id="btn-viewer-save-iphone" class="btn btn-primary btn-block" type="button">

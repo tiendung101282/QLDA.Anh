@@ -383,10 +383,60 @@ html, body {
 /* Media Gallery */
 .media-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 12px;
+}
+.media-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.reorder-bar {
+  background: #fefce8;
+  border-color: #fde047;
+  color: #713f12;
+}
+.media-tile.reorder-picked {
+  outline: 3px solid #f59e0b;
+  outline-offset: -3px;
+}
+.tile-order-badge {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #fbbf24;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.tile-reorder-btns {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  z-index: 4;
+}
+.tile-move-btn {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(15, 23, 42, 0.82);
+  color: #fff;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tile-move-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .filter-pills {
   display: flex;
@@ -1159,6 +1209,29 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   gap: 8px;
   z-index: 10;
 }
+.cam-options-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.cam-orient-pill {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.cam-orient-pill.is-landscape {
+  border-color: rgba(56, 189, 248, 0.7);
+  color: #7dd3fc;
+}
 .cam-ratio-bar {
   display: flex;
   gap: 4px;
@@ -1394,6 +1467,11 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
 .maps-link { color: #38bdf8; margin-left: 6px; font-weight: 600; text-decoration: none; }
 .viewer-note-row {
   display: flex;
+  gap: 8px;
+}
+.viewer-rotate-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
 .viewer-actions {

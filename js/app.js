@@ -7,6 +7,7 @@ import {
   getMediaByProject,
   getMediaCountsByProject,
   saveMedia,
+  saveMediaOrder,
   updateMedia,
   deleteMedia,
   getSetting,
@@ -17,7 +18,12 @@ import {
 } from './db.js';
 import { GPSManager } from './gps.js';
 import { SketchPad } from './sketch.js';
-import { processCapturedFile, LiveCameraController } from './camera.js';
+import {
+  processCapturedFile,
+  LiveCameraController,
+  OrientationWatcher,
+  rotateImageBlob
+} from './camera.js';
 import { createStampedPhotoFile } from './stamp.js';
 import { createBackupFile, parseBackupJsonText } from './backup.js';
 import { generateProjectPdf } from './pdf.js';
@@ -32,6 +38,8 @@ const state = {
   currentMedia: [],
   mediaFilter: 'all',
   selectMode: false,
+  reorderMode: false,
+  reorderPickIndex: -1,
   selectedIds: new Set(),
   activeViewerItem: null,
   activeViewerUrl: null,
@@ -47,6 +55,7 @@ const state = {
   },
   camMode: 'photo', // photo | video
   camRatio: 'full', // full | 4:3 | 16:9 | 1:1
+  camOrientMode: 'auto', // auto | portrait | landscape
   isRecording: false,
   recStartAt: 0,
   recTimerId: null,
@@ -393,10 +402,15 @@ async function openProject(projectId) {
   if (!proj) return;
   state.currentProject = proj;
   state.selectMode = false;
+  state.reorderMode = false;
+  state.reorderPickIndex = -1;
   state.selectedIds.clear();
   state.mediaFilter = 'all';
   $('selection-bar').classList.add('hidden');
+  $('reorder-bar').classList.add('hidden');
   $('btn-toggle-select').textContent = 'Chọn nhiều';
+  $('btn-toggle-reorder').textContent = '⇅ Sắp xếp';
+  $('btn-toggle-reorder').classList.remove('active');
 
   syncProjectHeaderUI();
   $('input-project-notes').value = proj.notes || '';
@@ -477,6 +491,7 @@ qsa('.filter-pills .pill').forEach((btn) => {
 });
 
 $('btn-toggle-select').addEventListener('click', () => {
+  if (state.reorderMode) setReorderMode(false);
   state.selectMode = !state.selectMode;
   state.selectedIds.clear();
   $('btn-toggle-select').textContent = state.selectMode ? 'Hủy chọn' : 'Chọn nhiều';
@@ -484,6 +499,49 @@ $('btn-toggle-select').addEventListener('click', () => {
   updateSelectionCount();
   renderMediaGrid();
 });
+
+function setReorderMode(enabled) {
+  state.reorderMode = enabled;
+  state.reorderPickIndex = -1;
+  if (enabled) {
+    if (state.selectMode) {
+      state.selectMode = false;
+      state.selectedIds.clear();
+      $('btn-toggle-select').textContent = 'Chọn nhiều';
+      $('selection-bar').classList.add('hidden');
+    }
+    if (state.mediaFilter !== 'all') {
+      state.mediaFilter = 'all';
+      qsa('.filter-pills .pill').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+    }
+  }
+  $('btn-toggle-reorder').classList.toggle('active', enabled);
+  $('btn-toggle-reorder').textContent = enabled ? '✓ Xong' : '⇅ Sắp xếp';
+  $('reorder-bar').classList.toggle('hidden', !enabled);
+  $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
+  renderMediaGrid();
+}
+
+$('btn-toggle-reorder').addEventListener('click', () => setReorderMode(!state.reorderMode));
+$('btn-reorder-done').addEventListener('click', () => setReorderMode(false));
+
+async function moveMediaItem(fromIdx, toIdx) {
+  if (
+    fromIdx < 0 ||
+    toIdx < 0 ||
+    fromIdx >= state.currentMedia.length ||
+    toIdx >= state.currentMedia.length ||
+    fromIdx === toIdx
+  ) {
+    return;
+  }
+  const [moved] = state.currentMedia.splice(fromIdx, 1);
+  state.currentMedia.splice(toIdx, 0, moved);
+  state.reorderPickIndex = -1;
+  $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
+  renderMediaGrid();
+  await saveMediaOrder(state.currentMedia);
+}
 
 function updateSelectionCount() {
   $('selection-count').textContent = `Đã chọn ${state.selectedIds.size}`;
@@ -516,11 +574,15 @@ function renderMediaGrid() {
   }
   empty.classList.add('hidden');
 
-  for (const item of filtered) {
+  for (let idx = 0; idx < filtered.length; idx++) {
+    const item = filtered[idx];
     const tile = document.createElement('div');
     tile.className = 'media-tile';
     if (state.selectMode && state.selectedIds.has(item.id)) {
       tile.classList.add('selected');
+    }
+    if (state.reorderMode && state.reorderPickIndex === idx) {
+      tile.classList.add('reorder-picked');
     }
 
     if (item.thumbDataUrl) {
@@ -538,13 +600,46 @@ function renderMediaGrid() {
       tile.appendChild(badge);
     }
 
-    const gpsFoot = document.createElement('div');
-    gpsFoot.className = 'media-tile-gps';
-    gpsFoot.textContent =
-      typeof item.lat === 'number'
-        ? `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`
-        : formatDateShort(item.capturedAt);
-    tile.appendChild(gpsFoot);
+    if (state.reorderMode) {
+      const numBadge = document.createElement('span');
+      numBadge.className = 'tile-order-badge';
+      numBadge.textContent = `#${idx + 1}`;
+      tile.appendChild(numBadge);
+
+      const moveBar = document.createElement('div');
+      moveBar.className = 'tile-reorder-btns';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'tile-move-btn';
+      prevBtn.textContent = '◀';
+      prevBtn.disabled = idx === 0;
+      prevBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveMediaItem(idx, idx - 1);
+      });
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'tile-move-btn';
+      nextBtn.textContent = '▶';
+      nextBtn.disabled = idx === filtered.length - 1;
+      nextBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveMediaItem(idx, idx + 1);
+      });
+
+      moveBar.append(prevBtn, nextBtn);
+      tile.appendChild(moveBar);
+    } else {
+      const gpsFoot = document.createElement('div');
+      gpsFoot.className = 'media-tile-gps';
+      gpsFoot.textContent =
+        typeof item.lat === 'number'
+          ? `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`
+          : formatDateShort(item.capturedAt);
+      tile.appendChild(gpsFoot);
+    }
 
     if (state.selectMode) {
       const chk = document.createElement('div');
@@ -554,7 +649,19 @@ function renderMediaGrid() {
     }
 
     tile.addEventListener('click', () => {
-      if (state.selectMode) {
+      if (state.reorderMode) {
+        if (state.reorderPickIndex === -1) {
+          state.reorderPickIndex = idx;
+          $('reorder-hint').textContent = `Đang chọn #${idx + 1} — chạm ảnh khác để chuyển tới`;
+          renderMediaGrid();
+        } else if (state.reorderPickIndex === idx) {
+          state.reorderPickIndex = -1;
+          $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
+          renderMediaGrid();
+        } else {
+          moveMediaItem(state.reorderPickIndex, idx);
+        }
+      } else if (state.selectMode) {
         if (state.selectedIds.has(item.id)) state.selectedIds.delete(item.id);
         else state.selectedIds.add(item.id);
         updateSelectionCount();
@@ -822,6 +929,46 @@ $('input-library-files').addEventListener('change', async (e) => {
 
 // ==================== LIVE WEB CAMERA ====================
 const liveCam = new LiveCameraController($('live-cam-video'));
+const orientWatcher = new OrientationWatcher(() => updateCamOrientUI());
+
+function computeCaptureRotationDeg() {
+  const video = $('live-cam-video');
+  const vw = video.videoWidth || 0;
+  const vh = video.videoHeight || 0;
+  const streamIsLandscape = vw > vh && vw > 0;
+
+  if (state.camOrientMode === 'portrait') {
+    return streamIsLandscape ? 90 : 0;
+  }
+  if (state.camOrientMode === 'landscape') {
+    if (streamIsLandscape) return 0;
+    return orientWatcher.physicalDeg === 90 || orientWatcher.physicalDeg === 270
+      ? orientWatcher.physicalDeg
+      : 270;
+  }
+  // auto mode
+  if (streamIsLandscape) return 0;
+  return orientWatcher.physicalDeg;
+}
+
+function updateCamOrientUI() {
+  const btn = $('btn-cam-orient');
+  if (!btn) return;
+  const video = $('live-cam-video');
+  const vw = video.videoWidth || 0;
+  const vh = video.videoHeight || 0;
+  const rot = computeCaptureRotationDeg();
+  const effectiveLandscape = (vw > vh && (rot === 0 || rot === 180)) || (vh >= vw && (rot === 90 || rot === 270));
+
+  btn.classList.toggle('is-landscape', effectiveLandscape);
+  if (state.camOrientMode === 'portrait') {
+    btn.textContent = '🔒 Dọc';
+  } else if (state.camOrientMode === 'landscape') {
+    btn.textContent = '🔒 Ngang';
+  } else {
+    btn.textContent = effectiveLandscape ? '📺 Ngang' : '📱 Dọc';
+  }
+}
 
 function updateLiveCamSessionUI() {
   const count = state.camSessionCount;
@@ -868,7 +1015,10 @@ function updateCamFrameBox() {
   box.style.height = `${Math.round(boxH)}px`;
 }
 
-$('live-cam-video').addEventListener('loadedmetadata', updateCamFrameBox);
+$('live-cam-video').addEventListener('loadedmetadata', () => {
+  updateCamFrameBox();
+  updateCamOrientUI();
+});
 window.addEventListener('resize', () => {
   if (!$('modal-live-cam').classList.contains('hidden')) {
     updateCamFrameBox();
@@ -883,9 +1033,12 @@ async function startLiveCamera(mode = 'photo') {
   updateLiveCamSessionUI();
   openModal('modal-live-cam');
   updateCamFrameBox();
+  orientWatcher.start();
+  updateCamOrientUI();
   try {
     await liveCam.start();
     updateCamFrameBox();
+    updateCamOrientUI();
   } catch (err) {
     closeModal('modal-live-cam');
     showToast(err.message || 'Không mở được camera. Hãy dùng Camera gốc iPhone.');
@@ -897,6 +1050,7 @@ function stopLiveCamera() {
   state.isRecording = false;
   $('cam-rec-badge').classList.add('hidden');
   $('btn-cam-shutter').classList.remove('recording');
+  orientWatcher.stop();
   liveCam.stop();
 }
 
@@ -905,8 +1059,22 @@ function updateCamModeUI() {
   $('cam-mode-video').classList.toggle('active', state.camMode === 'video');
   $('btn-cam-shutter').classList.toggle('video-mode', state.camMode === 'video');
   $('cam-ratio-bar').classList.toggle('hidden', state.camMode === 'video');
+  $('btn-cam-orient').classList.toggle('hidden', state.camMode === 'video');
   updateCamFrameBox();
 }
+
+$('btn-cam-orient').addEventListener('click', () => {
+  const order = ['auto', 'portrait', 'landscape'];
+  const next = order[(order.indexOf(state.camOrientMode) + 1) % order.length];
+  state.camOrientMode = next;
+  updateCamOrientUI();
+  const labels = {
+    auto: 'Chiều ảnh: Tự động theo tư thế cầm máy',
+    portrait: 'Chiều ảnh: Khóa chiều Dọc',
+    landscape: 'Chiều ảnh: Khóa chiều Ngang'
+  };
+  showToast(labels[next]);
+});
 
 qsa('.cam-ratio-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -916,7 +1084,11 @@ qsa('.cam-ratio-btn').forEach((btn) => {
   });
 });
 
-$('btn-live-web-cam').addEventListener('click', () => startLiveCamera('photo'));
+$('btn-live-web-cam').addEventListener('click', async () => {
+  // Request iOS Motion permission right inside user tap gesture before opening camera
+  await orientWatcher.requestPermission();
+  startLiveCamera('photo');
+});
 $('btn-cam-close').addEventListener('click', () => closeModal('modal-live-cam'));
 $('btn-cam-flip').addEventListener('click', async () => {
   if (state.isRecording) return;
@@ -952,7 +1124,8 @@ $('btn-cam-shutter').addEventListener('click', async () => {
   if (state.camMode === 'photo') {
     flashLiveCamera();
     const noteText = ($('input-next-capture-note').value || '').trim();
-    const processed = await liveCam.snapCleanPhoto(state.camRatio);
+    const rotateDeg = computeCaptureRotationDeg();
+    const processed = await liveCam.snapCleanPhoto(state.camRatio, rotateDeg);
     state.camSessionCount += 1;
     state.camLastItem = { ...processed };
     updateLiveCamSessionUI();
@@ -1102,6 +1275,7 @@ function showViewerAtIndex(idx) {
 
   const imgEl = $('viewer-img');
   const stampedBtn = $('btn-viewer-save-stamped');
+  const rotateRow = $('viewer-rotate-row');
   $('viewer-counter').textContent = `${clamped + 1} / ${list.length}`;
 
   if (item.type === 'video') {
@@ -1111,12 +1285,14 @@ function showViewerAtIndex(idx) {
     vidEl.src = state.activeViewerUrl;
     $('viewer-type-badge').textContent = 'VIDEO';
     stampedBtn.classList.add('hidden');
+    rotateRow.classList.add('hidden');
   } else {
     vidEl.classList.add('hidden');
     imgEl.classList.remove('hidden');
     imgEl.src = state.activeViewerUrl;
     $('viewer-type-badge').textContent = 'ẢNH';
     stampedBtn.classList.remove('hidden');
+    rotateRow.classList.remove('hidden');
   }
 
   $('viewer-proj').textContent = state.currentProject?.name || item.projectName || '—';
@@ -1370,6 +1546,31 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') stepViewer(1);
   else if (e.key === 'Escape') closeModal('modal-media');
 });
+
+async function rotateCurrentViewerImage(deg) {
+  const item = state.activeViewerItem;
+  if (!item || item.type !== 'image') return;
+  showToast('Đang xoay ảnh...');
+  try {
+    const { blob, thumbDataUrl } = await rotateImageBlob(item.blob, deg);
+    item.blob = blob;
+    item.mimeType = 'image/jpeg';
+    item.thumbDataUrl = thumbDataUrl;
+    await updateMedia(item);
+
+    if (state.activeViewerUrl) URL.revokeObjectURL(state.activeViewerUrl);
+    state.activeViewerUrl = URL.createObjectURL(blob);
+    $('viewer-img').src = state.activeViewerUrl;
+    resetViewerZoom(false);
+    renderMediaGrid();
+    showToast('Đã xoay & lưu ảnh');
+  } catch (err) {
+    showToast('Không thể xoay ảnh này');
+  }
+}
+
+$('btn-viewer-rotate-left').addEventListener('click', () => rotateCurrentViewerImage(-90));
+$('btn-viewer-rotate-right').addEventListener('click', () => rotateCurrentViewerImage(90));
 
 $('btn-viewer-save-note').addEventListener('click', async () => {
   if (!state.activeViewerItem) return;
