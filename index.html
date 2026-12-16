@@ -330,19 +330,19 @@
   <!-- ==================== MODAL: LIVE WEB CAMERA ==================== -->
   <div id="modal-live-cam" class="modal modal-fullscreen hidden" role="dialog" aria-modal="true">
     <div class="live-cam-shell">
+      <div class="live-cam-stage">
+        <video id="live-cam-video" playsinline autoplay muted></video>
+        <div id="cam-flash" class="cam-flash"></div>
+        <div id="cam-rec-badge" class="rec-badge hidden">● REC <span id="cam-rec-timer">00:00</span></div>
+      </div>
+
       <div class="live-cam-top">
         <button id="btn-cam-close" class="cam-pill-btn">✕ Đóng</button>
         <div class="cam-hud">
           <div id="cam-hud-proj">Dự án</div>
           <div id="cam-hud-gps">GPS: ...</div>
         </div>
-        <button id="btn-cam-flip" class="cam-pill-btn">🔄 Đổi cam</button>
-      </div>
-
-      <div class="live-cam-stage">
-        <video id="live-cam-video" playsinline autoplay muted></video>
-        <div id="cam-flash" class="cam-flash"></div>
-        <div id="cam-rec-badge" class="rec-badge hidden">● REC <span id="cam-rec-timer">00:00</span></div>
+        <button id="btn-cam-flip" class="cam-pill-btn">🔄 Đổi</button>
       </div>
 
       <div class="live-cam-controls">
@@ -358,9 +358,8 @@
           <button id="btn-cam-shutter" class="shutter-btn" type="button" aria-label="Chụp hoặc quay">
             <span class="shutter-inner"></span>
           </button>
-          <div class="cam-session-counter" id="cam-session-badge">Đã chụp: 0</div>
+          <div class="cam-session-counter" id="cam-session-badge">Đã lưu: 0</div>
         </div>
-        <p class="cam-clean-tip">Chế độ chụp/quay liên tục — bấm Xong để về thêm ghi chú hoặc xuất báo cáo</p>
       </div>
     </div>
   </div>
@@ -368,18 +367,39 @@
   <!-- ==================== MODAL: MEDIA DETAIL ==================== -->
   <div id="modal-media" class="modal modal-fullscreen hidden" role="dialog" aria-modal="true">
     <div class="media-viewer-shell">
+      <div id="viewer-stage" class="viewer-stage">
+        <div id="viewer-zoom-wrap" class="viewer-zoom-wrap">
+          <img id="viewer-img" class="hidden" alt="Ảnh hiện trường" draggable="false" />
+        </div>
+        <video id="viewer-video" class="hidden" controls playsinline></video>
+
+        <button id="btn-viewer-prev" class="viewer-nav-btn prev hidden" type="button" aria-label="Ảnh trước">‹</button>
+        <button id="btn-viewer-next" class="viewer-nav-btn next hidden" type="button" aria-label="Ảnh sau">›</button>
+      </div>
+
       <div class="viewer-top">
         <button class="cam-pill-btn" data-close="modal-media">✕ Đóng</button>
-        <span id="viewer-type-badge" class="viewer-badge">ẢNH</span>
-        <button id="btn-viewer-delete" class="cam-pill-btn danger">🗑️ Xóa</button>
+        <div class="viewer-title-group">
+          <span id="viewer-counter" class="viewer-counter">1 / 1</span>
+          <span id="viewer-type-badge" class="viewer-badge">ẢNH</span>
+        </div>
+        <div class="viewer-top-right">
+          <button id="btn-viewer-zoom-reset" class="cam-pill-btn hidden" type="button">100%</button>
+          <button id="btn-viewer-delete" class="cam-pill-btn danger" type="button" aria-label="Xóa">🗑️</button>
+        </div>
       </div>
 
-      <div class="viewer-stage">
-        <img id="viewer-img" class="hidden" alt="Ảnh hiện trường" />
-        <video id="viewer-video" class="hidden" controls playsinline></video>
+      <div id="viewer-bottom-bar" class="viewer-bottom-bar">
+        <button id="btn-viewer-toggle-sheet" class="viewer-edit-pill" type="button">
+          ✏️ Chỉnh sửa &amp; Thông tin
+        </button>
       </div>
 
-      <div class="viewer-sheet">
+      <div id="viewer-sheet" class="viewer-sheet hidden">
+        <div class="viewer-sheet-head">
+          <strong>Thông tin &amp; Chỉnh sửa</strong>
+          <button id="btn-viewer-close-sheet" class="viewer-sheet-close" type="button">✕ Thu gọn</button>
+        </div>
         <div class="viewer-meta-grid">
           <div><span class="meta-lbl">Dự án:</span> <strong id="viewer-proj"></strong></div>
           <div><span class="meta-lbl">Địa điểm:</span> <span id="viewer-loc"></span></div>
@@ -392,13 +412,13 @@
         </div>
         <div class="viewer-note-row">
           <input id="viewer-note-input" type="text" placeholder="Thêm ghi chú riêng cho ảnh/video này..." />
-          <button id="btn-viewer-save-note" class="btn btn-sm btn-secondary">Lưu</button>
+          <button id="btn-viewer-save-note" class="btn btn-sm btn-secondary" type="button">Lưu</button>
         </div>
         <div class="viewer-actions">
-          <button id="btn-viewer-save-iphone" class="btn btn-primary btn-block">
+          <button id="btn-viewer-save-iphone" class="btn btn-primary btn-block" type="button">
             📲 Lưu bản gốc vào Ảnh iPhone (ảnh sạch, không chữ)
           </button>
-          <button id="btn-viewer-save-stamped" class="btn btn-accent btn-block">
+          <button id="btn-viewer-save-stamped" class="btn btn-accent btn-block" type="button">
             🏷️ Tải ảnh có dán sẵn thông tin (Kiểu 3)
           </button>
         </div>

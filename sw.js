@@ -1,4 +1,4 @@
-const CACHE_NAME = 'field-cam-v11';
+const CACHE_NAME = 'field-cam-v12';
 const ASSETS = [
   './',
   './index.html',

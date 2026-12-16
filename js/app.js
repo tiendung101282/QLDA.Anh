@@ -35,6 +35,8 @@ const state = {
   selectedIds: new Set(),
   activeViewerItem: null,
   activeViewerUrl: null,
+  viewerList: [],
+  viewerIndex: 0,
   pdfBlobUrl: null,
   pdfFile: null,
   pdfSubsetIds: null,
@@ -486,6 +488,12 @@ function updateSelectionCount() {
   $('selection-count').textContent = `Đã chọn ${state.selectedIds.size}`;
 }
 
+function getFilteredMedia() {
+  return state.currentMedia.filter((m) =>
+    state.mediaFilter === 'all' ? true : m.type === state.mediaFilter
+  );
+}
+
 function renderMediaGrid() {
   const all = state.currentMedia;
   const imgCount = all.filter((m) => m.type === 'image').length;
@@ -495,10 +503,7 @@ function renderMediaGrid() {
   $('count-vid').textContent = vidCount;
   $('cap-media-count').textContent = all.length;
 
-  const filtered = all.filter((m) => {
-    if (state.mediaFilter === 'all') return true;
-    return m.type === state.mediaFilter;
-  });
+  const filtered = getFilteredMedia();
 
   const grid = $('media-grid');
   const empty = $('media-empty');
@@ -950,27 +955,122 @@ $('btn-cam-shutter').addEventListener('click', async () => {
   }
 });
 
-// ==================== MEDIA DETAIL VIEWER ====================
-function openMediaViewer(item) {
+// ==================== MEDIA DETAIL VIEWER (ZOOM + SWIPE + EDIT SHEET) ====================
+const viewerZoom = {
+  scale: 1,
+  panX: 0,
+  panY: 0,
+  swipeDx: 0,
+  pointers: new Map(),
+  isPinching: false,
+  isPanning: false,
+  isSwiping: false,
+  startX: 0,
+  startY: 0,
+  lastX: 0,
+  lastY: 0,
+  pinchStartDist: 0,
+  pinchStartScale: 1,
+  pinchStartPanX: 0,
+  pinchStartPanY: 0,
+  pinchStartMidX: 0,
+  pinchStartMidY: 0,
+  lastTapAt: 0,
+  lastTapX: 0,
+  lastTapY: 0
+};
+
+function applyViewerTransform(animate = false) {
+  const wrap = $('viewer-zoom-wrap');
+  wrap.style.transition = animate ? 'transform 0.18s ease-out' : 'none';
+  if (viewerZoom.scale <= 1.01) {
+    wrap.style.transform = `translate3d(${viewerZoom.swipeDx}px, 0, 0) scale(1)`;
+  } else {
+    wrap.style.transform = `translate3d(${viewerZoom.panX}px, ${viewerZoom.panY}px, 0) scale(${viewerZoom.scale})`;
+  }
+  const zoomed = viewerZoom.scale > 1.03;
+  const resetBtn = $('btn-viewer-zoom-reset');
+  resetBtn.classList.toggle('hidden', !zoomed);
+  if (zoomed) {
+    resetBtn.textContent = `${Math.round(viewerZoom.scale * 100)}%`;
+  }
+  updateViewerNavArrows();
+}
+
+function clampViewerPan() {
+  if (viewerZoom.scale <= 1.01) {
+    viewerZoom.scale = 1;
+    viewerZoom.panX = 0;
+    viewerZoom.panY = 0;
+    return;
+  }
+  const stage = $('viewer-stage');
+  const maxX = Math.max(0, (stage.clientWidth * (viewerZoom.scale - 1)) / 2);
+  const maxY = Math.max(0, (stage.clientHeight * (viewerZoom.scale - 1)) / 2);
+  viewerZoom.panX = Math.max(-maxX, Math.min(maxX, viewerZoom.panX));
+  viewerZoom.panY = Math.max(-maxY, Math.min(maxY, viewerZoom.panY));
+}
+
+function resetViewerZoom(animate = false) {
+  viewerZoom.scale = 1;
+  viewerZoom.panX = 0;
+  viewerZoom.panY = 0;
+  viewerZoom.swipeDx = 0;
+  viewerZoom.pointers.clear();
+  viewerZoom.isPinching = false;
+  viewerZoom.isPanning = false;
+  viewerZoom.isSwiping = false;
+  applyViewerTransform(animate);
+}
+
+function toggleViewerSheet(show) {
+  const sheet = $('viewer-sheet');
+  const bar = $('viewer-bottom-bar');
+  const shouldOpen = typeof show === 'boolean' ? show : sheet.classList.contains('hidden');
+  sheet.classList.toggle('hidden', !shouldOpen);
+  bar.classList.toggle('hidden', shouldOpen);
+}
+
+function updateViewerNavArrows() {
+  const zoomed = viewerZoom.scale > 1.03;
+  const len = state.viewerList.length;
+  $('btn-viewer-prev').classList.toggle('hidden', zoomed || state.viewerIndex <= 0);
+  $('btn-viewer-next').classList.toggle('hidden', zoomed || state.viewerIndex >= len - 1);
+}
+
+function showViewerAtIndex(idx) {
+  const list = state.viewerList;
+  if (!list || list.length === 0) return;
+  const clamped = Math.max(0, Math.min(list.length - 1, idx));
+  state.viewerIndex = clamped;
+  const item = list[clamped];
   state.activeViewerItem = item;
+
+  const vidEl = $('viewer-video');
+  vidEl.pause();
+  vidEl.removeAttribute('src');
+
   if (state.activeViewerUrl) URL.revokeObjectURL(state.activeViewerUrl);
   state.activeViewerUrl = URL.createObjectURL(item.blob);
 
+  resetViewerZoom(false);
+
   const imgEl = $('viewer-img');
-  const vidEl = $('viewer-video');
   const stampedBtn = $('btn-viewer-save-stamped');
+  $('viewer-counter').textContent = `${clamped + 1} / ${list.length}`;
+
   if (item.type === 'video') {
     imgEl.classList.add('hidden');
+    imgEl.removeAttribute('src');
     vidEl.classList.remove('hidden');
     vidEl.src = state.activeViewerUrl;
-    $('viewer-type-badge').textContent = 'VIDEO HIỆN TRƯỜNG';
+    $('viewer-type-badge').textContent = 'VIDEO';
     stampedBtn.classList.add('hidden');
   } else {
     vidEl.classList.add('hidden');
-    vidEl.removeAttribute('src');
     imgEl.classList.remove('hidden');
     imgEl.src = state.activeViewerUrl;
-    $('viewer-type-badge').textContent = 'ẢNH HIỆN TRƯỜNG';
+    $('viewer-type-badge').textContent = 'ẢNH';
     stampedBtn.classList.remove('hidden');
   }
 
@@ -989,8 +1089,242 @@ function openMediaViewer(item) {
     mapLink.classList.add('hidden');
   }
 
+  updateViewerNavArrows();
+}
+
+function openMediaViewer(item, list = null) {
+  const sourceList = list && list.length ? list : getFilteredMedia();
+  let idx = sourceList.findIndex((m) => m.id === item.id);
+  if (idx === -1) {
+    state.viewerList = [item];
+    idx = 0;
+  } else {
+    state.viewerList = sourceList;
+  }
+  toggleViewerSheet(false);
+  showViewerAtIndex(idx);
   openModal('modal-media');
 }
+
+function stepViewer(delta) {
+  const next = state.viewerIndex + delta;
+  if (next >= 0 && next < state.viewerList.length) {
+    showViewerAtIndex(next);
+  }
+}
+
+$('btn-viewer-prev').addEventListener('click', () => stepViewer(-1));
+$('btn-viewer-next').addEventListener('click', () => stepViewer(1));
+$('btn-viewer-zoom-reset').addEventListener('click', () => resetViewerZoom(true));
+$('btn-viewer-toggle-sheet').addEventListener('click', () => toggleViewerSheet(true));
+$('btn-viewer-close-sheet').addEventListener('click', () => toggleViewerSheet(false));
+
+// Pinch zoom, double-tap zoom, pan, and horizontal swipe navigation
+const viewerStageEl = $('viewer-stage');
+
+viewerStageEl.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button')) return;
+  const item = state.activeViewerItem;
+  if (!item) return;
+
+  if (item.type === 'video') {
+    // Let native video controls handle taps/scrub; only track simple swipe
+    viewerZoom.pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+    viewerZoom.startX = e.clientX;
+    viewerZoom.startY = e.clientY;
+    return;
+  }
+
+  e.preventDefault();
+  try {
+    viewerStageEl.setPointerCapture(e.pointerId);
+  } catch {}
+  viewerZoom.pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+  if (viewerZoom.pointers.size >= 2) {
+    viewerZoom.isSwiping = false;
+    viewerZoom.isPanning = false;
+    viewerZoom.swipeDx = 0;
+    viewerZoom.isPinching = true;
+    const pts = Array.from(viewerZoom.pointers.values());
+    viewerZoom.pinchStartDist = Math.max(10, Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY));
+    viewerZoom.pinchStartScale = viewerZoom.scale;
+    viewerZoom.pinchStartPanX = viewerZoom.panX;
+    viewerZoom.pinchStartPanY = viewerZoom.panY;
+    viewerZoom.pinchStartMidX = (pts[0].clientX + pts[1].clientX) / 2;
+    viewerZoom.pinchStartMidY = (pts[0].clientY + pts[1].clientY) / 2;
+    return;
+  }
+
+  viewerZoom.startX = e.clientX;
+  viewerZoom.startY = e.clientY;
+  viewerZoom.lastX = e.clientX;
+  viewerZoom.lastY = e.clientY;
+
+  if (viewerZoom.scale > 1.02) {
+    viewerZoom.isPanning = true;
+    viewerZoom.isSwiping = false;
+  } else {
+    viewerZoom.isSwiping = true;
+    viewerZoom.isPanning = false;
+    viewerZoom.swipeDx = 0;
+  }
+});
+
+viewerStageEl.addEventListener('pointermove', (e) => {
+  if (!viewerZoom.pointers.has(e.pointerId)) return;
+  viewerZoom.pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+  const item = state.activeViewerItem;
+  if (!item || item.type === 'video') return;
+
+  if (viewerZoom.isPinching && viewerZoom.pointers.size >= 2) {
+    e.preventDefault();
+    const pts = Array.from(viewerZoom.pointers.values());
+    const dist = Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY);
+    const midX = (pts[0].clientX + pts[1].clientX) / 2;
+    const midY = (pts[0].clientY + pts[1].clientY) / 2;
+
+    const newScale = Math.max(1, Math.min(5, viewerZoom.pinchStartScale * (dist / viewerZoom.pinchStartDist)));
+    const rect = viewerStageEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const ratio = newScale / viewerZoom.pinchStartScale;
+
+    viewerZoom.scale = newScale;
+    viewerZoom.panX = (midX - cx) - ((viewerZoom.pinchStartMidX - cx) - viewerZoom.pinchStartPanX) * ratio;
+    viewerZoom.panY = (midY - cy) - ((viewerZoom.pinchStartMidY - cy) - viewerZoom.pinchStartPanY) * ratio;
+    clampViewerPan();
+    applyViewerTransform(false);
+    return;
+  }
+
+  if (viewerZoom.isPanning) {
+    e.preventDefault();
+    viewerZoom.panX += e.clientX - viewerZoom.lastX;
+    viewerZoom.panY += e.clientY - viewerZoom.lastY;
+    viewerZoom.lastX = e.clientX;
+    viewerZoom.lastY = e.clientY;
+    clampViewerPan();
+    applyViewerTransform(false);
+    return;
+  }
+
+  if (viewerZoom.isSwiping) {
+    const dx = e.clientX - viewerZoom.startX;
+    const dy = e.clientY - viewerZoom.startY;
+    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+      e.preventDefault();
+      const atEdge = (dx > 0 && state.viewerIndex === 0) || (dx < 0 && state.viewerIndex >= state.viewerList.length - 1);
+      viewerZoom.swipeDx = atEdge ? dx * 0.25 : dx;
+      applyViewerTransform(false);
+    }
+  }
+});
+
+function handleViewerPointerEnd(e) {
+  if (!viewerZoom.pointers.has(e.pointerId)) return;
+  viewerZoom.pointers.delete(e.pointerId);
+
+  const item = state.activeViewerItem;
+  if (!item) return;
+
+  if (item.type === 'video') {
+    const dx = e.clientX - viewerZoom.startX;
+    const dy = e.clientY - viewerZoom.startY;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      stepViewer(dx < 0 ? 1 : -1);
+    }
+    return;
+  }
+
+  if (viewerZoom.isPinching) {
+    if (viewerZoom.pointers.size < 2) {
+      viewerZoom.isPinching = false;
+      clampViewerPan();
+      applyViewerTransform(true);
+    }
+    return;
+  }
+
+  const totalDist = Math.hypot(e.clientX - viewerZoom.startX, e.clientY - viewerZoom.startY);
+  if (totalDist < 10 && viewerZoom.pointers.size === 0) {
+    // Check double-tap to zoom in/out
+    const now = Date.now();
+    const dt = now - viewerZoom.lastTapAt;
+    const dTap = Math.hypot(e.clientX - viewerZoom.lastTapX, e.clientY - viewerZoom.lastTapY);
+    if (dt < 280 && dTap < 30) {
+      viewerZoom.lastTapAt = 0;
+      if (viewerZoom.scale > 1.05) {
+        resetViewerZoom(true);
+      } else {
+        const rect = viewerStageEl.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        viewerZoom.scale = 2.5;
+        viewerZoom.panX = (cx - e.clientX) * 1.5;
+        viewerZoom.panY = (cy - e.clientY) * 1.5;
+        clampViewerPan();
+        applyViewerTransform(true);
+      }
+      return;
+    }
+    viewerZoom.lastTapAt = now;
+    viewerZoom.lastTapX = e.clientX;
+    viewerZoom.lastTapY = e.clientY;
+  }
+
+  if (viewerZoom.isPanning) {
+    viewerZoom.isPanning = false;
+    clampViewerPan();
+    applyViewerTransform(true);
+    return;
+  }
+
+  if (viewerZoom.isSwiping) {
+    viewerZoom.isSwiping = false;
+    const dx = viewerZoom.swipeDx;
+    viewerZoom.swipeDx = 0;
+    if (dx < -55 && state.viewerIndex < state.viewerList.length - 1) {
+      stepViewer(1);
+    } else if (dx > 55 && state.viewerIndex > 0) {
+      stepViewer(-1);
+    } else {
+      applyViewerTransform(true);
+    }
+  }
+}
+
+viewerStageEl.addEventListener('pointerup', handleViewerPointerEnd);
+viewerStageEl.addEventListener('pointercancel', handleViewerPointerEnd);
+
+viewerStageEl.addEventListener(
+  'wheel',
+  (e) => {
+    if (!state.activeViewerItem || state.activeViewerItem.type === 'video') return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.2 : 0.83;
+    const nextScale = Math.max(1, Math.min(5, viewerZoom.scale * factor));
+    const rect = viewerStageEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const ratio = nextScale / viewerZoom.scale;
+    viewerZoom.scale = nextScale;
+    viewerZoom.panX = (e.clientX - cx) - ((e.clientX - cx) - viewerZoom.panX) * ratio;
+    viewerZoom.panY = (e.clientY - cy) - ((e.clientY - cy) - viewerZoom.panY) * ratio;
+    clampViewerPan();
+    applyViewerTransform(false);
+  },
+  { passive: false }
+);
+
+window.addEventListener('keydown', (e) => {
+  if ($('modal-media').classList.contains('hidden')) return;
+  if (document.activeElement === $('viewer-note-input')) return;
+  if (e.key === 'ArrowLeft') stepViewer(-1);
+  else if (e.key === 'ArrowRight') stepViewer(1);
+  else if (e.key === 'Escape') closeModal('modal-media');
+});
 
 $('btn-viewer-save-note').addEventListener('click', async () => {
   if (!state.activeViewerItem) return;
@@ -1012,11 +1346,17 @@ $('btn-viewer-save-stamped').addEventListener('click', async () => {
 $('btn-viewer-delete').addEventListener('click', async () => {
   if (!state.activeViewerItem) return;
   if (!window.confirm('Xóa ảnh/video này khỏi dự án?')) return;
-  await deleteMedia(state.activeViewerItem.id);
-  closeModal('modal-media');
+  const deletedId = state.activeViewerItem.id;
+  await deleteMedia(deletedId);
   state.currentMedia = await getMediaByProject(state.currentProject.id);
   renderMediaGrid();
+  state.viewerList = state.viewerList.filter((m) => m.id !== deletedId);
   showToast('Đã xóa');
+  if (state.viewerList.length === 0) {
+    closeModal('modal-media');
+  } else {
+    showViewerAtIndex(Math.min(state.viewerIndex, state.viewerList.length - 1));
+  }
 });
 
 // ==================== NOTES & SKETCH PAD ====================

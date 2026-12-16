@@ -128,7 +128,7 @@ export class LiveCameraController {
       video: {
         facingMode: { ideal: this.facingMode },
         width: { ideal: 1920 },
-        height: { ideal: 1080 }
+        height: { ideal: 1440 }
       },
       audio: false
     });
