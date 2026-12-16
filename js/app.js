@@ -1,6 +1,7 @@
 import {
   uid,
   getAllProjects,
+  saveProjectOrder,
   getProject,
   saveProject,
   deleteProject,
@@ -25,17 +26,27 @@ import {
   OrientationWatcher,
   rotateImageBlob
 } from './camera.js';
-import { createStampedPhotoFile } from './stamp.js';
+import {
+  createStampedPhotoFile,
+  DEFAULT_STAMP_SETTINGS,
+  getStampLayoutMeta,
+  renderStampPreviewCanvas
+} from './stamp.js';
 import { extractMediaMetadataFromFile } from './exif.js';
 import { createBackupFile, parseBackupJsonText } from './backup.js';
 import { generateProjectPdf } from './pdf.js';
 import { generateProjectDocx } from './docx.js';
+import { attachLongPressReorder } from './drag_reorder.js';
 
 const gps = new GPSManager();
 
 const state = {
   projects: [],
   mediaCounts: {},
+  projReorderMode: false,
+  projReorderDirty: false,
+  projReorderPickIndex: -1,
+  projOrderQueue: Promise.resolve(),
   currentProject: null,
   currentMedia: [],
   mediaFilter: 'all',
@@ -55,7 +66,9 @@ const state = {
   exportFormat: 'pdf',
   settings: {
     autoSharePhoto: false,
-    autoGeocode: true
+    autoGeocode: true,
+    stampLayout: DEFAULT_STAMP_SETTINGS.layout,
+    stampSize: DEFAULT_STAMP_SETTINGS.size
   },
   camMode: 'photo', // photo | video
   camRatio: 'full', // full | 4:3 | 16:9 | 1:1
@@ -165,10 +178,77 @@ gps.onChange(({ status, position, errorMsg }) => {
 
 // ==================== PROJECT LIST ====================
 async function loadProjectsView() {
+  await state.projOrderQueue;
   state.projects = await getAllProjects();
   state.mediaCounts = await getMediaCountsByProject();
   renderProjectsList();
 }
+
+function queueSaveProjectOrder() {
+  const orderedIds = state.projects.map((p) => p.id);
+  state.projOrderQueue = state.projOrderQueue
+    .then(() => saveProjectOrder(orderedIds))
+    .catch((err) => {
+      console.error('Save project order failed:', err);
+      showToast('Không lưu được thứ tự dự án');
+    });
+  return state.projOrderQueue;
+}
+
+async function setProjectReorderMode(enabled) {
+  state.projReorderMode = enabled;
+  state.projReorderPickIndex = -1;
+  if (enabled) {
+    state.projReorderDirty = false;
+    if ($('input-search-projects').value.trim()) {
+      $('input-search-projects').value = '';
+    }
+  }
+  $('btn-toggle-proj-reorder').classList.toggle('active', enabled);
+  $('btn-toggle-proj-reorder').textContent = enabled ? '✓ Xong' : '⇅ Sắp xếp';
+  $('proj-reorder-bar').classList.toggle('hidden', !enabled);
+  $('proj-reorder-hint').textContent = 'Nhấn giữ để kéo thả, bấm ▲ ▼ hoặc chạm 2 dự án';
+  renderProjectsList();
+
+  if (!enabled && state.projReorderDirty) {
+    state.projReorderDirty = false;
+    await queueSaveProjectOrder();
+    showToast('✓ Đã lưu thứ tự dự án');
+  }
+}
+
+function moveProjectItem(fromIdx, toIdx, showSavedToast = false) {
+  if (
+    fromIdx < 0 ||
+    toIdx < 0 ||
+    fromIdx >= state.projects.length ||
+    toIdx >= state.projects.length ||
+    fromIdx === toIdx
+  ) {
+    return;
+  }
+  const [moved] = state.projects.splice(fromIdx, 1);
+  state.projects.splice(toIdx, 0, moved);
+  state.projReorderPickIndex = -1;
+  state.projReorderDirty = state.projReorderMode;
+  $('proj-reorder-hint').textContent = 'Nhấn giữ để kéo thả, bấm ▲ ▼ hoặc chạm 2 dự án';
+  renderProjectsList();
+  queueSaveProjectOrder();
+  if (showSavedToast) {
+    showToast('✓ Đã đổi thứ tự dự án');
+  }
+}
+
+$('btn-toggle-proj-reorder').addEventListener('click', () => setProjectReorderMode(!state.projReorderMode));
+$('btn-proj-reorder-done').addEventListener('click', () => setProjectReorderMode(false));
+$('btn-proj-reset-order').addEventListener('click', async () => {
+  state.projReorderPickIndex = -1;
+  state.projReorderDirty = false;
+  await saveProjectOrder(null);
+  state.projects = await getAllProjects();
+  renderProjectsList();
+  showToast('Đã sắp xếp theo thời gian tạo dự án');
+});
 
 function renderProjectsList() {
   const query = ($('input-search-projects').value || '').trim().toLowerCase();
@@ -180,6 +260,11 @@ function renderProjectsList() {
     );
   });
 
+  const subbar = $('projects-subbar');
+  subbar.classList.toggle('hidden', state.projects.length === 0);
+  $('proj-count-label').textContent = `${state.projects.length} dự án`;
+  $('btn-toggle-proj-reorder').classList.toggle('hidden', state.projects.length < 2);
+
   const listEl = $('projects-list');
   const emptyEl = $('projects-empty');
   listEl.innerHTML = '';
@@ -190,11 +275,32 @@ function renderProjectsList() {
   }
   emptyEl.classList.add('hidden');
 
-  for (const p of filtered) {
+  for (let idx = 0; idx < filtered.length; idx++) {
+    const p = filtered[idx];
     const counts = state.mediaCounts[p.id] || { total: 0, images: 0, videos: 0, coverThumb: null };
     const card = document.createElement('article');
     card.className = 'project-card';
-    card.addEventListener('click', () => openProject(p.id));
+    if (state.projReorderMode && state.projReorderPickIndex === idx) {
+      card.classList.add('reorder-picked');
+    }
+
+    card.addEventListener('click', () => {
+      if (state.projReorderMode) {
+        if (state.projReorderPickIndex === -1) {
+          state.projReorderPickIndex = idx;
+          $('proj-reorder-hint').textContent = `Đang chọn #${idx + 1} (${p.name}) — chạm dự án muốn chuyển tới`;
+          renderProjectsList();
+        } else if (state.projReorderPickIndex === idx) {
+          state.projReorderPickIndex = -1;
+          $('proj-reorder-hint').textContent = 'Nhấn giữ để kéo thả, bấm ▲ ▼ hoặc chạm 2 dự án';
+          renderProjectsList();
+        } else {
+          moveProjectItem(state.projReorderPickIndex, idx);
+        }
+      } else {
+        openProject(p.id);
+      }
+    });
 
     const thumb = document.createElement('div');
     thumb.className = 'project-thumb';
@@ -202,11 +308,13 @@ function renderProjectsList() {
       const img = document.createElement('img');
       img.src = counts.coverThumb;
       img.alt = p.name;
+      img.draggable = false;
       thumb.appendChild(img);
     } else if (p.sketchDataUrl) {
       const img = document.createElement('img');
       img.src = p.sketchDataUrl;
       img.alt = 'Sơ đồ';
+      img.draggable = false;
       thumb.appendChild(img);
     } else {
       thumb.textContent = '🏗️';
@@ -217,7 +325,7 @@ function renderProjectsList() {
 
     const title = document.createElement('h3');
     title.className = 'project-card-title';
-    title.textContent = p.name;
+    title.textContent = state.projReorderMode ? `#${idx + 1}  ${p.name}` : p.name;
 
     const loc = document.createElement('p');
     loc.className = 'project-card-meta';
@@ -240,28 +348,62 @@ function renderProjectsList() {
 
     const b3 = document.createElement('span');
     b3.className = 'badge gray';
-    b3.textContent = formatDateShort(p.updatedAt);
+    b3.textContent = formatDateShort(p.createdAt || p.updatedAt);
     badges.appendChild(b3);
 
     info.append(title, loc, badges);
 
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'project-delete-btn';
-    delBtn.title = 'Xóa dự án';
-    delBtn.setAttribute('aria-label', `Xóa dự án ${p.name}`);
-    delBtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      confirmAndDeleteProject(p.id, p.name);
-    });
+    if (state.projReorderMode) {
+      const ctrlWrap = document.createElement('div');
+      ctrlWrap.className = 'proj-reorder-controls';
 
-    card.append(thumb, info, delBtn);
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'proj-move-btn';
+      upBtn.textContent = '▲';
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveProjectItem(idx, idx - 1);
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'proj-move-btn';
+      downBtn.textContent = '▼';
+      downBtn.disabled = idx === filtered.length - 1;
+      downBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveProjectItem(idx, idx + 1);
+      });
+
+      ctrlWrap.append(upBtn, downBtn);
+      card.append(thumb, info, ctrlWrap);
+    } else {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'project-delete-btn';
+      delBtn.title = 'Xóa dự án';
+      delBtn.setAttribute('aria-label', `Xóa dự án ${p.name}`);
+      delBtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        confirmAndDeleteProject(p.id, p.name);
+      });
+
+      card.append(thumb, info, delBtn);
+    }
     listEl.appendChild(card);
   }
 }
 
-$('input-search-projects').addEventListener('input', renderProjectsList);
+$('input-search-projects').addEventListener('input', () => {
+  if (state.projReorderMode && $('input-search-projects').value.trim()) {
+    setProjectReorderMode(false);
+    return;
+  }
+  renderProjectsList();
+});
 
 // ==================== CREATE / EDIT PROJECT MODAL ====================
 async function openProjectForm(existing = null) {
@@ -397,7 +539,7 @@ function syncProjectHeaderUI() {
   $('proj-title-display').textContent = p.name;
   $('proj-location-display').textContent = p.location || 'Chưa có địa điểm';
   $('cap-proj-name').textContent = p.name;
-  $('cap-loc-text').textContent = p.location || 'Sẽ tự lấy theo GPS nếu có mạng';
+  $('cap-loc-text').textContent = p.location || 'Tự động theo GPS';
   $('cam-hud-proj').textContent = p.name;
 }
 
@@ -542,7 +684,7 @@ async function setReorderMode(enabled) {
   $('btn-toggle-reorder').classList.toggle('active', enabled);
   $('btn-toggle-reorder').textContent = enabled ? '✓ Xong' : '⇅ Sắp xếp';
   $('reorder-bar').classList.toggle('hidden', !enabled);
-  $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
+  $('reorder-hint').textContent = 'Nhấn giữ để kéo thả, chạm ◀ ▶ hoặc chạm 2 ảnh';
   renderMediaGrid();
 
   if (!enabled && state.reorderDirty) {
@@ -555,7 +697,7 @@ async function setReorderMode(enabled) {
 $('btn-toggle-reorder').addEventListener('click', () => setReorderMode(!state.reorderMode));
 $('btn-reorder-done').addEventListener('click', () => setReorderMode(false));
 
-function moveMediaItem(fromIdx, toIdx) {
+function moveMediaItem(fromIdx, toIdx, showSavedToast = false) {
   if (
     fromIdx < 0 ||
     toIdx < 0 ||
@@ -568,10 +710,13 @@ function moveMediaItem(fromIdx, toIdx) {
   const [moved] = state.currentMedia.splice(fromIdx, 1);
   state.currentMedia.splice(toIdx, 0, moved);
   state.reorderPickIndex = -1;
-  state.reorderDirty = true;
-  $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
+  state.reorderDirty = state.reorderMode;
+  $('reorder-hint').textContent = 'Nhấn giữ để kéo thả, chạm ◀ ▶ hoặc chạm 2 ảnh';
   renderMediaGrid();
   queueSaveMediaOrder();
+  if (showSavedToast) {
+    showToast('✓ Đã đổi thứ tự ảnh');
+  }
 }
 
 function updateSelectionCount() {
@@ -621,6 +766,7 @@ function renderMediaGrid() {
       img.src = item.thumbDataUrl;
       img.alt = item.type;
       img.loading = 'lazy';
+      img.draggable = false;
       tile.appendChild(img);
     }
 
@@ -687,7 +833,7 @@ function renderMediaGrid() {
           renderMediaGrid();
         } else if (state.reorderPickIndex === idx) {
           state.reorderPickIndex = -1;
-          $('reorder-hint').textContent = 'Bấm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự';
+          $('reorder-hint').textContent = 'Nhấn giữ để kéo thả, chạm ◀ ▶ hoặc chạm 2 ảnh';
           renderMediaGrid();
         } else {
           moveMediaItem(state.reorderPickIndex, idx);
@@ -757,9 +903,13 @@ async function shareStampedPhotoItems(items) {
     return;
   }
   showToast('Đang đóng dấu thông tin lên ảnh...');
+  const stampOpts = {
+    layout: state.settings.stampLayout,
+    size: state.settings.stampSize
+  };
   const files = [];
   for (const item of images) {
-    files.push(await createStampedPhotoFile(item, state.currentProject));
+    files.push(await createStampedPhotoFile(item, state.currentProject, stampOpts));
   }
   return shareOrDownloadFiles(
     files,
@@ -1969,7 +2119,9 @@ $('btn-generate-pdf').addEventListener('click', async () => {
     const opts = {
       includeCover: $('pdf-opt-cover').checked,
       includeSketch: $('pdf-opt-sketch').checked,
-      photosPerPage: Number($('pdf-opt-layout').value) || 1
+      photosPerPage: Number($('pdf-opt-layout').value) || 1,
+      stampLayout: state.settings.stampLayout,
+      stampSize: state.settings.stampSize
     };
     const onProg = (progress, label) => {
       $('pdf-progress-fill').style.width = `${Math.round(progress * 100)}%`;
@@ -2024,9 +2176,44 @@ $('btn-share-pdf').addEventListener('click', async () => {
 });
 
 // ==================== SETTINGS & HELP ====================
+function renderStampSettingsPreview() {
+  const canvas = $('stamp-preview-canvas');
+  const noteEl = $('stamp-preview-note');
+  const layout = state.settings.stampLayout || DEFAULT_STAMP_SETTINGS.layout;
+  const size = state.settings.stampSize || DEFAULT_STAMP_SETTINGS.size;
+  if (noteEl) {
+    noteEl.textContent = getStampLayoutMeta(layout).desc;
+  }
+  if (canvas && canvas.clientWidth > 0) {
+    renderStampPreviewCanvas(canvas, { layout, size });
+  }
+}
+
+function syncSettingsUI() {
+  $('set-auto-share-photo').checked = state.settings.autoSharePhoto;
+  $('set-auto-geocode').checked = state.settings.autoGeocode;
+  qsa('.stamp-layout-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.stampLayout === state.settings.stampLayout);
+  });
+  qsa('.stamp-size-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.stampSize === state.settings.stampSize);
+  });
+  renderStampSettingsPreview();
+}
+
+async function loadSettingsFromDb() {
+  state.settings.autoSharePhoto = await getSetting('autoSharePhoto', false);
+  state.settings.autoGeocode = await getSetting('autoGeocode', true);
+  state.settings.stampLayout = await getSetting('stampLayout', DEFAULT_STAMP_SETTINGS.layout);
+  state.settings.stampSize = await getSetting('stampSize', DEFAULT_STAMP_SETTINGS.size);
+  syncSettingsUI();
+}
+
 qsa('.btn-open-settings').forEach((btn) => {
   btn.addEventListener('click', async () => {
     openModal('modal-help');
+    syncSettingsUI();
+    requestAnimationFrame(() => renderStampSettingsPreview());
     if (navigator.storage && navigator.storage.estimate) {
       try {
         const est = await navigator.storage.estimate();
@@ -2038,6 +2225,33 @@ qsa('.btn-open-settings').forEach((btn) => {
       }
     }
   });
+});
+
+qsa('.stamp-layout-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const layout = btn.dataset.stampLayout;
+    if (!layout) return;
+    state.settings.stampLayout = layout;
+    syncSettingsUI();
+    await setSetting('stampLayout', layout);
+  });
+});
+
+qsa('.stamp-size-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const size = btn.dataset.stampSize;
+    if (!size) return;
+    state.settings.stampSize = size;
+    syncSettingsUI();
+    await setSetting('stampSize', size);
+  });
+});
+
+window.addEventListener('resize', () => {
+  const modalHelp = $('modal-help');
+  if (modalHelp && !modalHelp.classList.contains('hidden')) {
+    renderStampSettingsPreview();
+  }
 });
 
 $('set-auto-share-photo').addEventListener('change', async (e) => {
@@ -2116,10 +2330,7 @@ $('input-restore-json').addEventListener('change', async (e) => {
     setBackupStatus('Đang ghi vào bộ nhớ thiết bị...');
     await importBackupRecords(parsed, mode);
 
-    state.settings.autoSharePhoto = await getSetting('autoSharePhoto', false);
-    state.settings.autoGeocode = await getSetting('autoGeocode', true);
-    $('set-auto-share-photo').checked = state.settings.autoSharePhoto;
-    $('set-auto-geocode').checked = state.settings.autoGeocode;
+    await loadSettingsFromDb();
 
     state.currentProject = null;
     switchMainView('projects');
@@ -2138,10 +2349,48 @@ $('input-restore-json').addEventListener('change', async (e) => {
 
 // ==================== INIT ====================
 async function init() {
-  state.settings.autoSharePhoto = await getSetting('autoSharePhoto', false);
-  state.settings.autoGeocode = await getSetting('autoGeocode', true);
-  $('set-auto-share-photo').checked = state.settings.autoSharePhoto;
-  $('set-auto-geocode').checked = state.settings.autoGeocode;
+  attachLongPressReorder({
+    container: $('projects-list'),
+    getScrollContainer: () => $('projects-list').closest('.view-body'),
+    isEnabled: () => !$('input-search-projects').value.trim() && state.projects.length >= 2,
+    itemSelector: '.project-card',
+    onStart: () => {
+      state.projReorderPickIndex = -1;
+    },
+    onCommit: (fromIdx, toIdx) => {
+      moveProjectItem(fromIdx, toIdx, !state.projReorderMode);
+    },
+    onCancel: (domChanged) => {
+      if (domChanged) renderProjectsList();
+    }
+  });
+
+  attachLongPressReorder({
+    container: $('media-grid'),
+    getScrollContainer: () => $('media-grid').closest('.view-body'),
+    isEnabled: () => !state.selectMode && getFilteredMedia().length >= 2,
+    itemSelector: '.media-tile',
+    onStart: () => {
+      state.reorderPickIndex = -1;
+    },
+    onCommit: (fromFilteredIdx, toFilteredIdx) => {
+      const filtered = getFilteredMedia();
+      const fromItem = filtered[fromFilteredIdx];
+      const toItem = filtered[toFilteredIdx];
+      if (!fromItem || !toItem) {
+        renderMediaGrid();
+        return;
+      }
+      const realFrom = state.currentMedia.findIndex((m) => m.id === fromItem.id);
+      const realTo = state.currentMedia.findIndex((m) => m.id === toItem.id);
+      moveMediaItem(realFrom, realTo, !state.reorderMode);
+    },
+    onCancel: (domChanged) => {
+      if (domChanged) renderMediaGrid();
+    }
+  });
+
+  await loadSettingsFromDb();
 
   gps.startWatch();
   await loadProjectsView();

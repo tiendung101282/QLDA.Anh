@@ -1,5 +1,5 @@
 import { GPSManager } from './gps.js';
-import { drawStyle3Overlay, formatDateOnly } from './stamp.js';
+import { drawPhotoOverlay, formatDateOnly } from './stamp.js';
 
 const PAGE_W_PX = 1240; // A4 @ ~150 DPI
 const PAGE_H_PX = 1754;
@@ -250,8 +250,11 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
   const {
     includeCover = true,
     includeSketch = true,
-    photosPerPage = 1
+    photosPerPage = 1,
+    stampLayout = 'bottom-bar',
+    stampSize = 'medium'
   } = options;
+  const stampOpts = { layout: stampLayout, size: stampSize };
 
   const images = mediaItems.filter((m) => m.type === 'image');
   const rawPages = [];
@@ -411,7 +414,7 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
           const img = await loadMediaImage(item);
           if (img) {
             const rect = drawFitImage(ctx, img, imgBoxX, imgBoxY, imgBoxW, imgBoxH);
-            drawStyle3Overlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH);
+            drawPhotoOverlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH, stampOpts);
             ctx.strokeStyle = '#cbd5e1';
             ctx.lineWidth = 2;
             ctx.strokeRect(rect.dx, rect.dy, rect.drawW, rect.drawH);
@@ -451,7 +454,7 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
         const img = await loadMediaImage(item);
         if (img) {
           const rect = drawFitImage(ctx, img, imgX, imgY, imgW, imgH);
-          drawStyle3Overlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH);
+          drawPhotoOverlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH, stampOpts);
           ctx.strokeStyle = '#cbd5e1';
           ctx.lineWidth = 2;
           ctx.strokeRect(rect.dx, rect.dy, rect.drawW, rect.drawH);

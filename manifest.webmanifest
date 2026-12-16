@@ -1,6 +1,6 @@
 {
-  "name": "Hiện Trường - Quản lý Ảnh & Dự án",
-  "short_name": "Hiện Trường",
+  "name": "Chụp ảnh hiện trường",
+  "short_name": "Chụp ảnh hiện trường",
   "description": "Chụp ảnh, quay video hiện trường theo dự án với tọa độ GPS, ghi chú, vẽ sơ đồ nhà đất và xuất PDF.",
   "start_url": "./index.html",
   "scope": "./",

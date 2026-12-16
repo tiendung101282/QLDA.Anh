@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Hiện Trường" />
+  <meta name="apple-mobile-web-app-title" content="Chụp ảnh hiện trường" />
   <meta name="theme-color" content="#0f172a" />
-  <title>Hiện Trường - Ảnh &amp; Dự án</title>
+  <title>Chụp ảnh hiện trường</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icons/icon-180.png" />
   <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -22,7 +22,7 @@
           <div class="brand">
             <span class="brand-dot"></span>
             <div>
-              <h1 class="topbar-title">Dự Án Hiện Trường</h1>
+              <h1 class="topbar-title">Chụp ảnh hiện trường</h1>
               <p class="topbar-sub" id="gps-global-pill">Đang kiểm tra GPS...</p>
             </div>
           </div>
@@ -46,6 +46,21 @@
       </header>
 
       <main class="view-body">
+        <div id="projects-subbar" class="projects-subbar hidden">
+          <span id="proj-count-label">0 dự án</span>
+          <button id="btn-toggle-proj-reorder" type="button" class="chip-btn">⇅ Sắp xếp</button>
+        </div>
+
+        <div id="proj-reorder-bar" class="selection-bar reorder-bar hidden">
+          <div class="selection-head">
+            <span id="proj-reorder-hint">Nhấn giữ để kéo thả, bấm ▲ ▼ hoặc chạm 2 dự án</span>
+          </div>
+          <div class="selection-actions">
+            <button id="btn-proj-reset-order" type="button" class="btn btn-sm btn-secondary">Theo ngày tạo</button>
+            <button id="btn-proj-reorder-done" type="button" class="btn btn-sm btn-primary">✓ Xong</button>
+          </div>
+        </div>
+
         <div id="projects-list" class="project-list"></div>
         <div id="projects-empty" class="empty-state hidden">
           <div class="empty-icon">📷</div>
@@ -113,7 +128,7 @@
 
           <div id="reorder-bar" class="selection-bar reorder-bar hidden">
             <div class="selection-head">
-              <span id="reorder-hint">Chạm ◀ ▶ hoặc chạm 2 ảnh để đổi thứ tự</span>
+              <span id="reorder-hint">Nhấn giữ để kéo thả, chạm ◀ ▶ hoặc chạm 2 ảnh</span>
               <button id="btn-reorder-done" type="button" class="btn btn-sm btn-primary">✓ Xong</button>
             </div>
           </div>
@@ -142,44 +157,46 @@
         <!-- TAB 2: CAPTURE (CAMERA / VIDEO / GALLERY) -->
         <div id="tab-capture" class="tab-panel">
           <div class="capture-card">
-            <div class="capture-meta-preview">
-              <div class="meta-badge">📌 <strong id="cap-proj-name">Dự án</strong></div>
-              <div class="meta-row-small">📍 <span id="cap-loc-text">Đang xác định địa điểm...</span></div>
-              <div class="meta-row-small">🛰️ <span id="cap-gps-text">Chưa có tọa độ</span></div>
+            <div class="capture-summary-card">
+              <div class="capture-summary-top">
+                <div class="meta-badge">📌 <strong id="cap-proj-name">Dự án</strong></div>
+                <button id="btn-goto-media-tab" type="button" class="capture-count-pill">
+                  <strong id="cap-media-count">0</strong> ảnh/video →
+                </button>
+              </div>
+              <div class="capture-summary-meta">
+                <div class="meta-row-small">📍 <span id="cap-loc-text">Tự động theo GPS</span></div>
+                <div class="meta-row-small">🛰️ <span id="cap-gps-text">Chưa có tọa độ</span></div>
+              </div>
             </div>
 
-            <div class="capture-session-bar">
-              <span>Trong dự án: <strong id="cap-media-count">0</strong> ảnh/video</span>
-              <button id="btn-goto-media-tab" type="button" class="chip-btn active">Xem &amp; thêm thông tin →</button>
-            </div>
-
-            <div class="capture-buttons-grid">
-              <button id="btn-live-web-cam" class="capture-big-btn primary" type="button">
-                <span class="cap-ico">📸</span>
+            <button id="btn-live-web-cam" class="capture-hero-btn" type="button">
+              <span class="cap-hero-ico">📸</span>
+              <span class="cap-hero-text">
                 <span class="cap-title">Chụp ảnh / Quay video</span>
-                <span class="cap-desc">Chụp &amp; quay liên tục, chuyển nhanh Ảnh ↔ Video ngay trong camera</span>
-              </button>
+                <span class="cap-desc">Camera trực tiếp • Ảnh ↔ Video</span>
+              </span>
+              <span class="cap-hero-arrow" aria-hidden="true">›</span>
+            </button>
 
-              <button id="btn-import-library" class="capture-big-btn outline" type="button">
-                <span class="cap-ico">🖼️</span>
-                <span class="cap-title">Chọn từ Thư viện iPhone</span>
-                <span class="cap-desc">Thêm nhiều ảnh/video có sẵn vào dự án</span>
+            <div class="capture-quick-grid">
+              <button id="btn-import-library" class="capture-tile-btn" type="button">
+                <span class="cap-tile-ico">🖼️</span>
+                <span class="cap-tile-label">Thư viện</span>
               </button>
-            </div>
-
-            <div class="native-fallback-row">
-              <span>Camera gốc iPhone:</span>
-              <button id="btn-native-photo" type="button" class="chip-btn">📷 Chụp gốc</button>
-              <button id="btn-native-video" type="button" class="chip-btn">🎥 Quay gốc</button>
+              <button id="btn-native-photo" class="capture-tile-btn" type="button">
+                <span class="cap-tile-ico">📷</span>
+                <span class="cap-tile-label">Chụp gốc</span>
+              </button>
+              <button id="btn-native-video" class="capture-tile-btn" type="button">
+                <span class="cap-tile-ico">🎥</span>
+                <span class="cap-tile-label">Quay gốc</span>
+              </button>
             </div>
 
             <div class="capture-note-box">
-              <label for="input-next-capture-note">Ghi chú nhanh trước khi chụp (tùy chọn — có thể thêm sau trong thư viện):</label>
-              <input id="input-next-capture-note" type="text" placeholder="Để trống nếu muốn chụp nhanh liên tục..." />
-            </div>
-
-            <div class="clean-note-banner">
-              <strong>Lưu ý:</strong> Ảnh &amp; video gốc được lưu <strong>sạch hoàn toàn</strong> (không chèn chữ) để bạn lưu về Thư viện Ảnh iPhone như ảnh thường. Thông tin dự án, địa điểm &amp; tọa độ được lưu riêng để hiển thị khi <strong>Xuất PDF</strong>.
+              <label for="input-next-capture-note">Ghi chú nhanh</label>
+              <input id="input-next-capture-note" type="text" placeholder="VD: Mặt tiền, cột góc, tầng 1..." />
             </div>
           </div>
 
@@ -555,6 +572,52 @@
           </label>
         </div>
 
+        <div class="setting-box stamp-setting-box">
+          <h4>🖼️ Bố cục &amp; Kích cỡ thông tin trên ảnh</h4>
+          <p class="stamp-setting-desc">Chọn kiểu đặt thông tin và cỡ chữ hiển thị khi tải ảnh có thông tin hoặc xuất PDF / Word.</p>
+
+          <div class="stamp-preview-wrap">
+            <canvas id="stamp-preview-canvas" class="stamp-preview-canvas" aria-label="Xem trước bố cục thông tin trên ảnh"></canvas>
+            <p id="stamp-preview-note" class="stamp-preview-note"></p>
+          </div>
+
+          <div class="stamp-control-group">
+            <span class="stamp-control-label">Mẫu bố cục</span>
+            <div class="stamp-layout-grid" role="radiogroup" aria-label="Chọn mẫu bố cục thông tin trên ảnh">
+              <button type="button" class="stamp-layout-btn" data-stamp-layout="top-bottom">
+                <span class="stamp-mini-icon mini-top-bottom" aria-hidden="true"><i></i><i></i></span>
+                <span class="stamp-btn-text"><strong>Kiểu 1</strong><small>2 mép Trên &amp; Dưới</small></span>
+              </button>
+              <button type="button" class="stamp-layout-btn" data-stamp-layout="four-corners">
+                <span class="stamp-mini-icon mini-four-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span class="stamp-btn-text"><strong>Kiểu 2</strong><small>Dàn 4 góc</small></span>
+              </button>
+              <button type="button" class="stamp-layout-btn active" data-stamp-layout="bottom-bar">
+                <span class="stamp-mini-icon mini-bottom-bar" aria-hidden="true"><i></i></span>
+                <span class="stamp-btn-text"><strong>Kiểu 3 (Mặc định)</strong><small>1 dải mép dưới</small></span>
+              </button>
+              <button type="button" class="stamp-layout-btn" data-stamp-layout="top-bar">
+                <span class="stamp-mini-icon mini-top-bar" aria-hidden="true"><i></i></span>
+                <span class="stamp-btn-text"><strong>Kiểu 4</strong><small>1 dải mép trên</small></span>
+              </button>
+              <button type="button" class="stamp-layout-btn" data-stamp-layout="bottom-corners">
+                <span class="stamp-mini-icon mini-bottom-corners" aria-hidden="true"><i></i><i></i></span>
+                <span class="stamp-btn-text"><strong>Kiểu 5</strong><small>2 góc dưới</small></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="stamp-control-group">
+            <span class="stamp-control-label">Kích cỡ phần thông tin</span>
+            <div class="stamp-size-row" role="radiogroup" aria-label="Chọn kích cỡ phần thông tin">
+              <button type="button" class="stamp-size-btn" data-stamp-size="small">Nhỏ</button>
+              <button type="button" class="stamp-size-btn active" data-stamp-size="medium">Vừa</button>
+              <button type="button" class="stamp-size-btn" data-stamp-size="large">Lớn</button>
+              <button type="button" class="stamp-size-btn" data-stamp-size="xlarge">Rất lớn</button>
+            </div>
+          </div>
+        </div>
+
         <div class="backup-box">
           <h4>💾 Sao lưu &amp; Khôi phục dữ liệu (JSON)</h4>
           <p class="backup-desc">Xuất toàn bộ dự án, ảnh, video, ghi chú và sơ đồ ra 1 file <code>.json</code> để lưu dự phòng hoặc chuyển sang điện thoại khác.</p>
@@ -576,16 +639,24 @@
         </div>
 
         <div class="guide-box">
-          <h4>📱 Cách cài ra màn hình chính iPhone (như App thật)</h4>
+          <h4>📱 Cách cài ra màn hình chính iPhone (iOS Safari)</h4>
           <ol>
             <li>Mở trang web này bằng <strong>Safari</strong> trên iPhone (qua link <strong>HTTPS</strong>).</li>
             <li>Nhấn nút <strong>Chia sẻ (Share ⬆️)</strong> ở thanh dưới Safari.</li>
-            <li>Chọn <strong>Thêm vào MH chính (Add to Home Screen)</strong>.</li>
+            <li>Chọn <strong>Thêm vào MH chính (Add to Home Screen)</strong> -&gt; bấm <strong>Thêm</strong>.</li>
             <li>Mở app từ màn hình chính và bấm <strong>Cho phép Vị trí (GPS) &amp; Camera</strong> khi được hỏi.</li>
           </ol>
 
-          <h4>💾 Cách lưu ảnh thường vào Thư viện Ảnh iPhone</h4>
-          <p>Do quy định bảo mật của Apple iOS, web app không tự ghi ngầm vào ứng dụng Ảnh. Khi app mở bảng Chia sẻ iOS (hoặc khi bạn bấm <strong>Lưu vào Ảnh iPhone</strong>), bạn chỉ cần chạm <strong>Lưu hình ảnh / Save Image</strong> (hoặc Save Video). Ảnh lưu về máy là <strong>bản gốc sạch</strong>, hoàn toàn không dính tên dự án, địa điểm hay tọa độ.</p>
+          <h4>🤖 Cách cài ra màn hình chính Android (Chrome / Edge)</h4>
+          <ol>
+            <li>Mở trang web này bằng trình duyệt <strong>Chrome</strong> trên điện thoại Android (qua link <strong>HTTPS</strong>).</li>
+            <li>Nhấn biểu tượng <strong>Menu (⋮)</strong> ở góc trên bên phải trình duyệt.</li>
+            <li>Chọn <strong>Thêm vào màn hình chính</strong> hoặc <strong>Cài đặt ứng dụng (Install app)</strong> -&gt; xác nhận <strong>Cài đặt / Thêm</strong>.</li>
+            <li>Mở biểu tượng app ngoài màn hình chính và bấm <strong>Cho phép Vị trí (GPS) &amp; Camera</strong> khi được hỏi.</li>
+          </ol>
+
+          <h4>💾 Cách lưu ảnh thường vào Thư viện Ảnh</h4>
+          <p>Trên iPhone, khi bấm <strong>Lưu bản gốc</strong>, chọn <strong>Lưu hình ảnh / Save Image</strong> (hoặc Save Video) trong bảng chia sẻ iOS. Trên Android, ảnh sẽ được tải thẳng vào mục Tải xuống / Thư viện ảnh. Ảnh lưu về là <strong>bản gốc sạch</strong>, không dính tên dự án, địa điểm hay tọa độ.</p>
         </div>
 
         <div id="storage-info" class="storage-info">Đang tính dung lượng lưu trữ...</div>

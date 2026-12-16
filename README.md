@@ -1,4 +1,4 @@
-# Hiện Trường - Web App Chụp Ảnh / Video Dự Án cho iPhone
+# Chụp ảnh hiện trường - Web App Chụp Ảnh / Video Dự Án
 
 Web app (PWA) cá nhân chạy trực tiếp trên **Safari iPhone**, hỗ trợ lưu trữ ngoại tuyến (offline) bằng IndexedDB + Service Worker.
 
@@ -17,10 +17,13 @@ Web app (PWA) cá nhân chạy trực tiếp trên **Safari iPhone**, hỗ trợ
 6. **Xuất báo cáo PDF**:
    - Tự động tạo file PDF A4 ngay trên máy (hoạt động cả khi mất mạng) với đầy đủ **Tên dự án, Địa điểm, Tọa độ GPS**, ghi chú, sơ đồ vẽ tay và ảnh hiện trường (1 hoặc 2 ảnh/trang).
 
-## Cách đưa lên để dùng trên iPhone (Bắt buộc HTTPS)
-> **Lưu ý:** Safari trên iPhone yêu cầu chạy qua **HTTPS** mới cho phép truy cập **GPS** và **Camera**.
+## Cách cài lên màn hình chính điện thoại (Bắt buộc HTTPS)
+> **Lưu ý:** Trình duyệt di động yêu cầu chạy qua **HTTPS** mới cho phép truy cập **GPS** và **Camera**.
 
-Cách nhanh nhất (miễn phí, không cần cài đặt):
-1. Truy cập **Netlify Drop** (`https://app.netlify.com/drop`) hoặc **Cloudflare Pages** hoặc **Vercel**.
-2. Kéo thả toàn bộ thư mục `field-cam-pwa` vào để lấy đường dẫn `https://...`.
-3. Mở đường dẫn đó bằng **Safari** trên iPhone -> Nhấn **Chia sẻ (⬆️)** -> **Thêm vào MH chính (Add to Home Screen)**.
+### Trên iPhone (Safari)
+1. Mở đường dẫn `https://...` bằng **Safari** trên iPhone.
+2. Nhấn **Chia sẻ (⬆️)** -> **Thêm vào MH chính (Add to Home Screen)** -> **Thêm**.
+
+### Trên Android (Chrome / Edge)
+1. Mở đường dẫn `https://...` bằng **Chrome** trên Android.
+2. Nhấn biểu tượng **Menu (`⋮`)** ở góc trên bên phải -> **Thêm vào màn hình chính** hoặc **Cài đặt ứng dụng (Install app)**.

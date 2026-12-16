@@ -53,9 +53,30 @@ export function uid(prefix = 'id') {
 // Projects
 export async function getAllProjects() {
   const db = await openDB();
-  const tx = db.transaction('projects', 'readonly');
-  const all = await reqPromise(tx.objectStore('projects').getAll());
-  return all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const tx = db.transaction(['projects', 'settings'], 'readonly');
+  const [all, orderRes] = await Promise.all([
+    reqPromise(tx.objectStore('projects').getAll()),
+    reqPromise(tx.objectStore('settings').get('projectOrder'))
+  ]);
+
+  const orderList = Array.isArray(orderRes?.value) && orderRes.value.length > 0 ? orderRes.value : null;
+  if (orderList) {
+    const orderMap = new Map();
+    orderList.forEach((id, i) => orderMap.set(id, i));
+    return all.sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : -1;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : -1;
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia === -1 && ib === -1) return (b.createdAt || 0) - (a.createdAt || 0);
+      return ia === -1 ? -1 : 1;
+    });
+  }
+
+  return all.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export async function saveProjectOrder(orderedIds) {
+  await setSetting('projectOrder', orderedIds ? [...orderedIds] : null);
 }
 
 export async function getProject(id) {
@@ -66,7 +87,10 @@ export async function getProject(id) {
 
 export async function saveProject(project) {
   const db = await openDB();
-  const tx = db.transaction('projects', 'readwrite');
+  const tx = db.transaction(['projects', 'settings'], 'readwrite');
+  const pStore = tx.objectStore('projects');
+  const sStore = tx.objectStore('settings');
+  const existing = project.id ? await reqPromise(pStore.get(project.id)) : null;
   const now = Date.now();
   const record = {
     createdAt: now,
@@ -82,7 +106,16 @@ export async function saveProject(project) {
     ...project,
     updatedAt: now
   };
-  tx.objectStore('projects').put(record);
+  pStore.put(record);
+
+  if (!existing) {
+    const orderRes = await reqPromise(sStore.get('projectOrder'));
+    if (orderRes && Array.isArray(orderRes.value)) {
+      const nextOrder = [record.id, ...orderRes.value.filter((id) => id !== record.id)];
+      sStore.put({ key: 'projectOrder', value: nextOrder });
+    }
+  }
+
   await txDone(tx);
   return record;
 }
@@ -90,11 +123,19 @@ export async function saveProject(project) {
 export async function deleteProject(projectId) {
   const db = await openDB();
   const media = await getMediaByProject(projectId);
-  const tx = db.transaction(['projects', 'media'], 'readwrite');
+  const tx = db.transaction(['projects', 'media', 'settings'], 'readwrite');
   tx.objectStore('projects').delete(projectId);
   const mStore = tx.objectStore('media');
   for (const item of media) {
     mStore.delete(item.id);
+  }
+  const sStore = tx.objectStore('settings');
+  const orderRes = await reqPromise(sStore.get('projectOrder'));
+  if (orderRes && Array.isArray(orderRes.value)) {
+    sStore.put({
+      key: 'projectOrder',
+      value: orderRes.value.filter((id) => id !== projectId)
+    });
   }
   await txDone(tx);
 }
