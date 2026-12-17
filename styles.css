@@ -1831,7 +1831,13 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
-.stamp-size-btn {
+.stamp-transparency-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.stamp-size-btn,
+.stamp-alpha-btn {
   padding: 8px 6px;
   border-radius: 9px;
   border: 1.5px solid #cbd5e1;
@@ -1843,7 +1849,8 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   text-align: center;
   transition: border-color 0.15s, background 0.15s;
 }
-.stamp-size-btn.active {
+.stamp-size-btn.active,
+.stamp-alpha-btn.active {
   border-color: var(--primary);
   background: #eff6ff;
   color: var(--primary-dark);

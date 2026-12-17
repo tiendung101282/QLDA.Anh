@@ -74,7 +74,8 @@ const state = {
     autoSharePhoto: false,
     autoGeocode: true,
     stampLayout: DEFAULT_STAMP_SETTINGS.layout,
-    stampSize: DEFAULT_STAMP_SETTINGS.size
+    stampSize: DEFAULT_STAMP_SETTINGS.size,
+    stampBgTransparency: DEFAULT_STAMP_SETTINGS.bgTransparency
   },
   camMode: 'photo', // photo | video
   camRatio: 'full', // full | 4:3 | 16:9 | 1:1
@@ -931,8 +932,8 @@ function syncSaveMediaModeUI() {
 
   const btn = $('btn-prepare-save-media');
   if (state.saveMode === 'zalo') btn.textContent = 'Chuẩn bị gửi Zalo';
-  else if (state.saveMode === 'clean') btn.textContent = 'Chuẩn bị ảnh sạch';
-  else btn.textContent = 'Chuẩn bị ảnh gắn thông tin';
+  else if (state.saveMode === 'clean') btn.textContent = 'Lưu ảnh sạch vào Ảnh';
+  else btn.textContent = 'Tạo & Lưu vào Ảnh';
 
   $('save-media-result-box').classList.add('hidden');
   $('save-media-progress-wrap').classList.add('hidden');
@@ -998,6 +999,15 @@ $('btn-batch-save-media').addEventListener('click', () => {
   openSaveMediaModal(selected.map((m) => m.id));
 });
 
+function buildCleanMediaFiles(items) {
+  return items.map((item, i) => {
+    const ext = item.type === 'video' ? (item.mimeType?.includes('webm') ? 'webm' : 'mp4') : 'jpg';
+    const base = (item.fileName || `hien-truong-${i + 1}.${ext}`).replace(/\.[^.]+$/, '');
+    const mime = item.mimeType || (item.type === 'video' ? 'video/mp4' : 'image/jpeg');
+    return new File([item.blob], `${base}.${ext}`, { type: mime });
+  });
+}
+
 $('btn-prepare-save-media').addEventListener('click', async () => {
   if (!state.currentProject) return;
 
@@ -1024,6 +1034,11 @@ $('btn-prepare-save-media').addEventListener('click', async () => {
     return;
   }
 
+  const isIOSDevice =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroidDevice = /Android/i.test(navigator.userAgent);
+
   const prepBtn = $('btn-prepare-save-media');
   prepBtn.disabled = true;
   $('save-media-progress-wrap').classList.remove('hidden');
@@ -1032,27 +1047,27 @@ $('btn-prepare-save-media').addEventListener('click', async () => {
   $('save-media-progress-text').textContent = `Đang chuẩn bị 0/${itemsToExport.length}...`;
 
   try {
-    const stampOpts = {
-      layout: state.settings.stampLayout,
-      size: state.settings.stampSize
-    };
-    const exportOpts = isZalo ? { maxDim: 2048, quality: 0.88 } : { maxDim: 3200, quality: 0.92 };
-    const files = [];
-
-    for (let i = 0; i < itemsToExport.length; i++) {
-      const item = itemsToExport[i];
-      if (useStamped && item.type === 'image') {
+    let files;
+    if (!useStamped) {
+      // Synchronous file wrapping preserves user-gesture activation on iOS Safari
+      files = buildCleanMediaFiles(itemsToExport);
+      $('save-media-progress-fill').style.width = '100%';
+      $('save-media-progress-text').textContent = `Đã chuẩn bị ${files.length}/${files.length}`;
+    } else {
+      const stampOpts = {
+        layout: state.settings.stampLayout,
+        size: state.settings.stampSize,
+        bgTransparency: state.settings.stampBgTransparency
+      };
+      const exportOpts = isZalo ? { maxDim: 2048, quality: 0.88 } : { maxDim: 3200, quality: 0.92 };
+      files = [];
+      for (let i = 0; i < itemsToExport.length; i++) {
+        const item = itemsToExport[i];
         files.push(await createStampedPhotoFile(item, state.currentProject, stampOpts, exportOpts));
-      } else {
-        const ext = item.type === 'video' ? (item.mimeType?.includes('webm') ? 'webm' : 'mp4') : 'jpg';
-        const base = (item.fileName || `hien-truong-${i + 1}.${ext}`).replace(/\.[^.]+$/, '');
-        const cleanName = `${base}.${ext}`;
-        const mime = item.mimeType || (item.type === 'video' ? 'video/mp4' : 'image/jpeg');
-        files.push(new File([item.blob], cleanName, { type: mime }));
+        const pct = Math.round(((i + 1) / itemsToExport.length) * 100);
+        $('save-media-progress-fill').style.width = `${pct}%`;
+        $('save-media-progress-text').textContent = `Đang xử lý ${i + 1}/${itemsToExport.length}...`;
       }
-      const pct = Math.round(((i + 1) / itemsToExport.length) * 100);
-      $('save-media-progress-fill').style.width = `${pct}%`;
-      $('save-media-progress-text').textContent = `Đang xử lý ${i + 1}/${itemsToExport.length}...`;
     }
 
     state.bulkSaveFiles = files;
@@ -1065,7 +1080,49 @@ $('btn-prepare-save-media').addEventListener('click', async () => {
       navigator.canShare && navigator.canShare({ files: files.slice(0, 1) })
     );
 
-    if (canShareBatch) {
+    if (isZalo) {
+      if (canShareBatch) {
+        const totalChunks = Math.ceil(files.length / chunkSize);
+        for (let c = 0; c < totalChunks; c++) {
+          const start = c * chunkSize;
+          const chunk = files.slice(start, start + chunkSize);
+          const end = start + chunk.length;
+
+          const shareBtn = document.createElement('button');
+          shareBtn.type = 'button';
+          shareBtn.className = 'btn btn-primary btn-block';
+          shareBtn.textContent =
+            totalChunks > 1
+              ? `💬 Gửi Zalo phần ${c + 1}/${totalChunks} (Ảnh ${start + 1}–${end})`
+              : `💬 Mở bảng chia sẻ → Chọn Zalo (${files.length} ảnh)`;
+          shareBtn.addEventListener('click', async () => {
+            try {
+              await navigator.share({
+                files: chunk,
+                title: `Gửi ảnh dự án ${state.currentProject?.name || ''}`
+              });
+              shareBtn.textContent = `✓ Đã mở gửi (${start + 1}–${end})`;
+            } catch (err) {
+              if (err && err.name === 'AbortError') return;
+              showToast('Không mở được bảng chia sẻ — dùng nút Tải về máy bên dưới');
+            }
+          });
+          actionsEl.appendChild(shareBtn);
+        }
+      }
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.className = canShareBatch ? 'btn btn-secondary btn-block' : 'btn btn-primary btn-block';
+      dlBtn.textContent = `⬇️ Tải ảnh về máy (${files.length} file)`;
+      dlBtn.addEventListener('click', async () => {
+        dlBtn.disabled = true;
+        await downloadFilesSequentially(files, `Đã tải ${files.length} ảnh về máy — mở Zalo để gửi`);
+        dlBtn.disabled = false;
+      });
+      actionsEl.appendChild(dlBtn);
+      $('save-media-result-msg').textContent = `✅ Đã chuẩn bị ${files.length} ảnh! Bấm nút bên dưới để chọn Zalo gửi đi:`;
+    } else if (isIOSDevice && canShareBatch) {
+      // On iOS Safari/PWA, Web Share -> "Save Images" is the direct path into Apple Photos (Ảnh)
       const totalChunks = Math.ceil(files.length / chunkSize);
       for (let c = 0; c < totalChunks; c++) {
         const start = c * chunkSize;
@@ -1075,53 +1132,80 @@ $('btn-prepare-save-media').addEventListener('click', async () => {
         const shareBtn = document.createElement('button');
         shareBtn.type = 'button';
         shareBtn.className = 'btn btn-primary btn-block';
-
-        const baseLabel = isZalo
-          ? totalChunks > 1
-            ? `💬 Gửi Zalo phần ${c + 1}/${totalChunks} (Ảnh ${start + 1}–${end})`
-            : `💬 Mở bảng chia sẻ → Chọn Zalo (${files.length} ảnh)`
-          : totalChunks > 1
-            ? `📲 Lưu về Ảnh phần ${c + 1}/${totalChunks} (${start + 1}–${end})`
-            : `📲 Lưu vào Ảnh iPhone / Android (${files.length} mục)`;
-
-        shareBtn.textContent = baseLabel;
+        shareBtn.textContent =
+          totalChunks > 1
+            ? `📲 Lưu vào Ảnh iPhone — Phần ${c + 1}/${totalChunks} (${start + 1}–${end})`
+            : `📲 Lưu ${files.length} mục vào Ảnh iPhone`;
         shareBtn.addEventListener('click', async () => {
           try {
             await navigator.share({
               files: chunk,
-              title: isZalo
-                ? `Gửi ảnh dự án ${state.currentProject?.name || ''}`
-                : `Ảnh dự án ${state.currentProject?.name || ''}`
+              title: `Lưu vào Ảnh iPhone - ${state.currentProject?.name || ''}`
             });
-            shareBtn.textContent = `✓ Đã mở gửi (${start + 1}–${end})`;
+            shareBtn.textContent = `✓ Đã lưu xong phần ${start + 1}–${end}`;
           } catch (err) {
             if (err && err.name === 'AbortError') return;
-            showToast('Thiết bị không chia sẻ nhiều file một lúc — hãy dùng nút Tải xuống bên dưới');
+            showToast('Hãy chọn "Lưu hình ảnh" trong bảng chia sẻ vừa mở');
           }
         });
         actionsEl.appendChild(shareBtn);
       }
+
+      $('save-media-result-msg').textContent =
+        '✅ Sẵn sàng! Chạm nút bên dưới rồi chọn "Lưu hình ảnh" (Save Images) để lưu thẳng vào app Ảnh iPhone:';
+
+      // Fast synchronous launch when clean mode & <= 10 items on iPhone
+      if (!useStamped && totalChunks === 1) {
+        try {
+          await navigator.share({
+            files,
+            title: `Lưu vào Ảnh iPhone - ${state.currentProject?.name || ''}`
+          });
+          showToast('Chọn "Lưu hình ảnh" để lưu vào Ảnh iPhone');
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            console.warn('Immediate iOS share deferred to button:', err);
+          }
+        }
+      }
+    } else {
+      // Android Chrome & Desktop: downloading .jpg writes directly into Download/ -> Android Gallery / Photos indexes it automatically
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.className = 'btn btn-primary btn-block';
+      dlBtn.textContent = `⬇️ Lưu lại ${files.length} file vào Thư viện ảnh`;
+      dlBtn.addEventListener('click', async () => {
+        dlBtn.disabled = true;
+        await downloadFilesSequentially(
+          files,
+          isAndroidDevice
+            ? `Đã lưu ${files.length} ảnh vào Thư viện / Tải xuống`
+            : `Đã tải ${files.length} file xuống máy`
+        );
+        dlBtn.disabled = false;
+      });
+      actionsEl.appendChild(dlBtn);
+
+      if (canShareBatch && files.length <= chunkSize) {
+        const altShareBtn = document.createElement('button');
+        altShareBtn.type = 'button';
+        altShareBtn.className = 'btn btn-secondary btn-block';
+        altShareBtn.textContent = 'Chia sẻ qua ứng dụng khác';
+        altShareBtn.addEventListener('click', async () => {
+          try {
+            await navigator.share({ files, title: state.currentProject?.name || 'Ảnh hiện trường' });
+          } catch {}
+        });
+        actionsEl.appendChild(altShareBtn);
+      }
+
+      await downloadFilesSequentially(files);
+      $('save-media-result-msg').textContent = isAndroidDevice
+        ? `✅ Đã tải ${files.length} ảnh vào máy (tự hiển thị trong Thư viện Ảnh / Google Photos).`
+        : `✅ Đã tải xuống ${files.length} file về máy.`;
+      showToast(isAndroidDevice ? `Đã lưu ${files.length} ảnh vào Ảnh / Tải xuống` : `Đã tải ${files.length} file`);
     }
 
-    const dlBtn = document.createElement('button');
-    dlBtn.type = 'button';
-    dlBtn.className = canShareBatch ? 'btn btn-secondary btn-block' : 'btn btn-primary btn-block';
-    dlBtn.textContent = `⬇️ Tải trực tiếp về máy (${files.length} file)`;
-    dlBtn.addEventListener('click', async () => {
-      dlBtn.disabled = true;
-      await downloadFilesSequentially(
-        files,
-        isZalo
-          ? `Đã tải ${files.length} ảnh về máy — mở Zalo để gửi`
-          : `Đã tải ${files.length} file về thiết bị`
-      );
-      dlBtn.disabled = false;
-    });
-    actionsEl.appendChild(dlBtn);
-
-    $('save-media-result-msg').textContent = isZalo
-      ? `✅ Đã chuẩn bị ${files.length} ảnh! Bấm nút bên dưới để gửi qua Zalo:`
-      : `✅ Đã chuẩn bị xong ${files.length} mục! Bấm nút bên dưới để lưu về máy:`;
     $('save-media-result-box').classList.remove('hidden');
   } catch (err) {
     showToast(err.message || 'Lỗi khi chuẩn bị ảnh');
@@ -2301,7 +2385,8 @@ $('btn-generate-pdf').addEventListener('click', async () => {
       includeSketch: $('pdf-opt-sketch').checked,
       photosPerPage: Number($('pdf-opt-layout').value) || 1,
       stampLayout: state.settings.stampLayout,
-      stampSize: state.settings.stampSize
+      stampSize: state.settings.stampSize,
+      stampBgTransparency: state.settings.stampBgTransparency
     };
     const onProg = (progress, label) => {
       $('pdf-progress-fill').style.width = `${Math.round(progress * 100)}%`;
@@ -2361,11 +2446,13 @@ function renderStampSettingsPreview() {
   const noteEl = $('stamp-preview-note');
   const layout = state.settings.stampLayout || DEFAULT_STAMP_SETTINGS.layout;
   const size = state.settings.stampSize || DEFAULT_STAMP_SETTINGS.size;
+  const bgTransparency =
+    state.settings.stampBgTransparency ?? DEFAULT_STAMP_SETTINGS.bgTransparency;
   if (noteEl) {
     noteEl.textContent = getStampLayoutMeta(layout).desc;
   }
   if (canvas && canvas.clientWidth > 0) {
-    renderStampPreviewCanvas(canvas, { layout, size });
+    renderStampPreviewCanvas(canvas, { layout, size, bgTransparency });
   }
 }
 
@@ -2378,6 +2465,12 @@ function syncSettingsUI() {
   qsa('.stamp-size-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.stampSize === state.settings.stampSize);
   });
+  qsa('.stamp-alpha-btn').forEach((btn) => {
+    btn.classList.toggle(
+      'active',
+      Number(btn.dataset.stampAlpha) === Number(state.settings.stampBgTransparency)
+    );
+  });
   renderStampSettingsPreview();
 }
 
@@ -2386,6 +2479,10 @@ async function loadSettingsFromDb() {
   state.settings.autoGeocode = await getSetting('autoGeocode', true);
   state.settings.stampLayout = await getSetting('stampLayout', DEFAULT_STAMP_SETTINGS.layout);
   state.settings.stampSize = await getSetting('stampSize', DEFAULT_STAMP_SETTINGS.size);
+  state.settings.stampBgTransparency = await getSetting(
+    'stampBgTransparency',
+    DEFAULT_STAMP_SETTINGS.bgTransparency
+  );
   syncSettingsUI();
 }
 
@@ -2424,6 +2521,16 @@ qsa('.stamp-size-btn').forEach((btn) => {
     state.settings.stampSize = size;
     syncSettingsUI();
     await setSetting('stampSize', size);
+  });
+});
+
+qsa('.stamp-alpha-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const alpha = Number(btn.dataset.stampAlpha);
+    if (!Number.isFinite(alpha)) return;
+    state.settings.stampBgTransparency = alpha;
+    syncSettingsUI();
+    await setSetting('stampBgTransparency', alpha);
   });
 });
 

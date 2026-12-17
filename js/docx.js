@@ -238,9 +238,10 @@ export async function generateProjectDocx(project, mediaItems, options = {}, onP
     includeSketch = true,
     photosPerPage = 1,
     stampLayout = 'bottom-bar',
-    stampSize = 'medium'
+    stampSize = 'medium',
+    stampBgTransparency = 25
   } = options;
-  const stampOpts = { layout: stampLayout, size: stampSize };
+  const stampOpts = { layout: stampLayout, size: stampSize, bgTransparency: stampBgTransparency };
 
   const images = mediaItems.filter((m) => m.type === 'image');
   const hasSketch = includeSketch && Boolean(project.sketchDataUrl);

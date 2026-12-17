@@ -2,8 +2,11 @@ import { GPSManager } from './gps.js';
 
 export const DEFAULT_STAMP_SETTINGS = {
   layout: 'bottom-bar',
-  size: 'medium'
+  size: 'medium',
+  bgTransparency: 25
 };
+
+export const STAMP_TRANSPARENCIES = [0, 25, 50, 75, 100];
 
 export const STAMP_LAYOUTS = [
   {
@@ -100,6 +103,31 @@ export function getStampSizeScale(sizeId) {
   return found ? found.scale : 1.0;
 }
 
+export function getStampBgAlpha(bgTransparency) {
+  const raw = Number(bgTransparency);
+  const pct = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : DEFAULT_STAMP_SETTINGS.bgTransparency;
+  return Number((1 - pct / 100).toFixed(3));
+}
+
+function clearCanvasShadow(ctx) {
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+}
+
+function applyTextShadow(ctx, baseUnit, bgAlpha) {
+  if (bgAlpha >= 0.7) {
+    clearCanvasShadow(ctx);
+    return;
+  }
+  const strength = Math.min(0.92, 0.45 + (1 - bgAlpha) * 0.45);
+  ctx.shadowColor = `rgba(0, 0, 0, ${strength.toFixed(2)})`;
+  ctx.shadowBlur = Math.max(2, Math.round(baseUnit * 0.25));
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = Math.max(1, Math.round(baseUnit * 0.08));
+}
+
 function truncateText(ctx, text, maxWidth) {
   if (maxWidth <= 8) return '…';
   if (ctx.measureText(text).width <= maxWidth) return text;
@@ -157,6 +185,7 @@ function prepareStampData(item, project) {
 export function drawPhotoOverlay(ctx, item, project, dx, dy, drawW, drawH, stampOptions = {}) {
   const layout = getStampLayoutMeta(stampOptions.layout).id;
   const sizeScale = getStampSizeScale(stampOptions.size);
+  const bgAlpha = getStampBgAlpha(stampOptions.bgTransparency);
   const data = prepareStampData(item, project);
 
   const rawUnit = Math.max(6.8, Math.min(drawW / 46, (drawH * 1.35) / 52));
@@ -173,79 +202,61 @@ export function drawPhotoOverlay(ctx, item, project, dx, dy, drawW, drawH, stamp
   ctx.rect(dx, dy, drawW, drawH);
   ctx.clip();
 
+  const metrics = {
+    baseUnit,
+    fontPrimary,
+    fontSecondary,
+    padX,
+    padY,
+    lineGap,
+    bgAlpha
+  };
+
   if (layout === 'bottom-bar' || layout === 'top-bar') {
     drawEdgeBarLayout(ctx, data, dx, dy, drawW, drawH, {
-      edge: layout === 'top-bar' ? 'top' : 'bottom',
-      baseUnit,
-      fontPrimary,
-      fontSecondary,
-      padX,
-      padY,
-      lineGap
+      ...metrics,
+      edge: layout === 'top-bar' ? 'top' : 'bottom'
     });
   } else if (layout === 'top-bottom') {
-    drawTopBottomLayout(ctx, data, dx, dy, drawW, drawH, {
-      baseUnit,
-      fontPrimary,
-      fontSecondary,
-      padX,
-      padY,
-      lineGap
-    });
+    drawTopBottomLayout(ctx, data, dx, dy, drawW, drawH, metrics);
   } else if (layout === 'four-corners') {
-    drawFourCornersLayout(ctx, data, dx, dy, drawW, drawH, {
-      baseUnit,
-      fontPrimary,
-      fontSecondary,
-      padX,
-      padY,
-      lineGap
-    });
+    drawFourCornersLayout(ctx, data, dx, dy, drawW, drawH, metrics);
   } else if (layout === 'bottom-corners') {
-    drawBottomCornersLayout(ctx, data, dx, dy, drawW, drawH, {
-      baseUnit,
-      fontPrimary,
-      fontSecondary,
-      padX,
-      padY,
-      lineGap
-    });
+    drawBottomCornersLayout(ctx, data, dx, dy, drawW, drawH, metrics);
   } else if (layout === 'bottom-left') {
-    drawBottomLeftLayout(ctx, data, dx, dy, drawW, drawH, {
-      baseUnit,
-      fontPrimary,
-      fontSecondary,
-      padX,
-      padY,
-      lineGap
-    });
+    drawBottomLeftLayout(ctx, data, dx, dy, drawW, drawH, metrics);
   }
 
   ctx.restore();
 }
 
 function drawEdgeBarLayout(ctx, data, dx, dy, drawW, drawH, m) {
-  const { edge, baseUnit, fontPrimary, fontSecondary, padX, padY, lineGap } = m;
+  const { edge, baseUnit, fontPrimary, fontSecondary, padX, padY, lineGap, bgAlpha } = m;
   const barH = Math.round(padY * 2 + fontPrimary + lineGap + fontSecondary + baseUnit * 0.25);
   const fadeExtra = Math.round(barH * 0.42);
   const totalH = Math.min(drawH, barH + fadeExtra);
 
-  if (edge === 'bottom') {
-    const gradTop = dy + drawH - totalH;
-    const grad = ctx.createLinearGradient(0, gradTop, 0, dy + drawH);
-    grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-    grad.addColorStop(0.32, 'rgba(15, 23, 42, 0.58)');
-    grad.addColorStop(1, 'rgba(15, 23, 42, 0.86)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(dx, gradTop, drawW, totalH);
-  } else {
-    const gradBottom = dy + totalH;
-    const grad = ctx.createLinearGradient(0, dy, 0, gradBottom);
-    grad.addColorStop(0, 'rgba(15, 23, 42, 0.86)');
-    grad.addColorStop(0.68, 'rgba(15, 23, 42, 0.58)');
-    grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(dx, dy, drawW, totalH);
+  if (bgAlpha > 0) {
+    clearCanvasShadow(ctx);
+    const midAlpha = (bgAlpha * 0.78).toFixed(3);
+    const edgeAlpha = Math.min(1, bgAlpha * 1.12).toFixed(3);
+    if (edge === 'bottom') {
+      const gradTop = dy + drawH - totalH;
+      const grad = ctx.createLinearGradient(0, gradTop, 0, dy + drawH);
+      grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+      grad.addColorStop(0.32, `rgba(15, 23, 42, ${midAlpha})`);
+      grad.addColorStop(1, `rgba(15, 23, 42, ${edgeAlpha})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(dx, gradTop, drawW, totalH);
+    } else {
+      const gradBottom = dy + totalH;
+      const grad = ctx.createLinearGradient(0, dy, 0, gradBottom);
+      grad.addColorStop(0, `rgba(15, 23, 42, ${edgeAlpha})`);
+      grad.addColorStop(0.68, `rgba(15, 23, 42, ${midAlpha})`);
+      grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(dx, dy, drawW, totalH);
+    }
   }
 
   ctx.font = `600 ${fontSecondary}px ${FONT_MONO}`;
@@ -267,6 +278,7 @@ function drawEdgeBarLayout(ctx, data, dx, dy, drawW, drawH, m) {
       ? dy + drawH - padY - fontSecondary * 0.15
       : dy + padY + fontPrimary + lineGap + fontSecondary * 0.85;
 
+  applyTextShadow(ctx, baseUnit, bgAlpha);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
@@ -289,20 +301,24 @@ function drawEdgeBarLayout(ctx, data, dx, dy, drawW, drawH, m) {
 }
 
 function drawTopBottomLayout(ctx, data, dx, dy, drawW, drawH, m) {
-  const { baseUnit, fontPrimary, fontSecondary, padX, padY, lineGap } = m;
+  const { baseUnit, fontPrimary, fontSecondary, padX, padY, lineGap, bgAlpha } = m;
   const innerW = Math.max(40, drawW - padX * 2);
   const colGap = Math.round(baseUnit * 1.2);
 
   // Top translucent bar: Project Name (left) + Date (right)
   const topBarH = Math.round(padY * 1.6 + fontPrimary * 1.15);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.66)';
-  ctx.fillRect(dx, dy, drawW, topBarH);
+  if (bgAlpha > 0) {
+    clearCanvasShadow(ctx);
+    ctx.fillStyle = `rgba(15, 23, 42, ${Math.min(1, bgAlpha * 0.92).toFixed(3)})`;
+    ctx.fillRect(dx, dy, drawW, topBarH);
+  }
 
   ctx.font = `500 ${fontSecondary}px ${FONT_SANS}`;
   const dateLabel = `📅 ${data.dateLine}`;
   const dateW = Math.min(innerW * 0.42, ctx.measureText(dateLabel).width);
   const projMaxW = Math.max(40, innerW - dateW - colGap);
 
+  applyTextShadow(ctx, baseUnit, bgAlpha);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = `700 ${fontPrimary}px ${FONT_SANS}`;
@@ -325,8 +341,11 @@ function drawTopBottomLayout(ctx, data, dx, dy, drawW, drawH, m) {
     padY * 1.8 + fontSecondary * maxRows + (maxRows > 1 ? lineGap : 0) + baseUnit * 0.2
   );
   const botTop = dy + drawH - botBarH;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-  ctx.fillRect(dx, botTop, drawW, botBarH);
+  if (bgAlpha > 0) {
+    clearCanvasShadow(ctx);
+    ctx.fillStyle = `rgba(15, 23, 42, ${bgAlpha.toFixed(3)})`;
+    ctx.fillRect(dx, botTop, drawW, botBarH);
+  }
 
   ctx.font = `600 ${fontSecondary}px ${FONT_MONO}`;
   const coordsMainW = ctx.measureText(data.coordsMain).width;
@@ -335,6 +354,7 @@ function drawTopBottomLayout(ctx, data, dx, dy, drawW, drawH, m) {
   const rightColW = Math.min(rightMaxW, Math.max(coordsMainW, coordsAccW));
   const leftMaxW = Math.max(40, innerW - rightColW - colGap);
 
+  applyTextShadow(ctx, baseUnit, bgAlpha);
   ctx.textBaseline = 'alphabetic';
   const row1Y =
     maxRows > 1
@@ -368,7 +388,7 @@ function drawTopBottomLayout(ctx, data, dx, dy, drawW, drawH, m) {
 }
 
 function drawFourCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
-  const { baseUnit, fontPrimary, fontSecondary, lineGap } = m;
+  const { baseUnit, fontPrimary, fontSecondary, lineGap, bgAlpha } = m;
   const margin = Math.max(5, Math.round(baseUnit * 0.72));
   const pillPadX = Math.max(5, Math.round(baseUnit * 0.78));
   const pillPadY = Math.max(3.5, Math.round(baseUnit * 0.52));
@@ -392,12 +412,16 @@ function drawFourCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
   const trW = Math.round(ctx.measureText(trText).width + pillPadX * 2);
   const trH = Math.round(fontSecondary * 1.15 + pillPadY * 2);
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.70)';
-  drawRoundedPill(ctx, dx + margin, dy + margin, tlW, tlH, radius);
-  ctx.fill();
-  drawRoundedPill(ctx, dx + drawW - margin - trW, dy + margin, trW, trH, radius);
-  ctx.fill();
+  if (bgAlpha > 0) {
+    clearCanvasShadow(ctx);
+    ctx.fillStyle = `rgba(15, 23, 42, ${Math.min(1, bgAlpha * 0.96).toFixed(3)})`;
+    drawRoundedPill(ctx, dx + margin, dy + margin, tlW, tlH, radius);
+    ctx.fill();
+    drawRoundedPill(ctx, dx + drawW - margin - trW, dy + margin, trW, trH, radius);
+    ctx.fill();
+  }
 
+  applyTextShadow(ctx, baseUnit, bgAlpha);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = `700 ${fontPrimary}px ${FONT_SANS}`;
@@ -449,12 +473,16 @@ function drawFourCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
   const botYLeft = dy + drawH - margin - blH;
   const botYRight = dy + drawH - margin - brH;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-  drawRoundedPill(ctx, dx + margin, botYLeft, blW, blH, radius);
-  ctx.fill();
-  drawRoundedPill(ctx, dx + drawW - margin - brW, botYRight, brW, brH, radius);
-  ctx.fill();
+  if (bgAlpha > 0) {
+    clearCanvasShadow(ctx);
+    ctx.fillStyle = `rgba(15, 23, 42, ${bgAlpha.toFixed(3)})`;
+    drawRoundedPill(ctx, dx + margin, botYLeft, blW, blH, radius);
+    ctx.fill();
+    drawRoundedPill(ctx, dx + drawW - margin - brW, botYRight, brW, brH, radius);
+    ctx.fill();
+  }
 
+  applyTextShadow(ctx, baseUnit, bgAlpha);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   ctx.font = `500 ${fontSecondary}px ${FONT_SANS}`;
@@ -485,7 +513,7 @@ function drawFourCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
 }
 
 function drawBottomCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
-  const { baseUnit, fontPrimary, fontSecondary, lineGap } = m;
+  const { baseUnit, fontPrimary, fontSecondary, lineGap, bgAlpha } = m;
   const margin = Math.max(5, Math.round(baseUnit * 0.72));
   const pillPadX = Math.max(5, Math.round(baseUnit * 0.78));
   const pillPadY = Math.max(4, Math.round(baseUnit * 0.56));
@@ -515,15 +543,19 @@ function drawBottomCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
   const blW = Math.round(Math.max(blW1, blW2) + pillPadX * 2);
 
   const boxY = dy + drawH - margin - pillH;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.74)';
-  drawRoundedPill(ctx, dx + margin, boxY, blW, pillH, radius);
-  ctx.fill();
-  drawRoundedPill(ctx, dx + drawW - margin - brW, boxY, brW, pillH, radius);
-  ctx.fill();
+  if (bgAlpha > 0) {
+    clearCanvasShadow(ctx);
+    ctx.fillStyle = `rgba(15, 23, 42, ${bgAlpha.toFixed(3)})`;
+    drawRoundedPill(ctx, dx + margin, boxY, blW, pillH, radius);
+    ctx.fill();
+    drawRoundedPill(ctx, dx + drawW - margin - brW, boxY, brW, pillH, radius);
+    ctx.fill();
+  }
 
   const row1Y = boxY + pillPadY + fontPrimary * 0.88;
   const row2Y = boxY + pillH - pillPadY - fontSecondary * 0.15;
 
+  applyTextShadow(ctx, baseUnit, bgAlpha);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   ctx.font = `700 ${fontPrimary}px ${FONT_SANS}`;
@@ -545,7 +577,7 @@ function drawBottomCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
 }
 
 function drawBottomLeftLayout(ctx, data, dx, dy, drawW, drawH, m) {
-  const { baseUnit, fontPrimary, fontSecondary, lineGap } = m;
+  const { baseUnit, fontPrimary, fontSecondary, lineGap, bgAlpha } = m;
   const margin = Math.max(5, Math.round(baseUnit * 0.72));
   const pillPadX = Math.max(6, Math.round(baseUnit * 0.85));
   const pillPadY = Math.max(4.5, Math.round(baseUnit * 0.62));
@@ -586,10 +618,14 @@ function drawBottomLeftLayout(ctx, data, dx, dy, drawW, drawH, m) {
   const cardX = dx + margin;
   const cardY = dy + drawH - margin - cardH;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
-  drawRoundedPill(ctx, cardX, cardY, cardW, cardH, radius);
-  ctx.fill();
+  if (bgAlpha > 0) {
+    clearCanvasShadow(ctx);
+    ctx.fillStyle = `rgba(15, 23, 42, ${bgAlpha.toFixed(3)})`;
+    drawRoundedPill(ctx, cardX, cardY, cardW, cardH, radius);
+    ctx.fill();
+  }
 
+  applyTextShadow(ctx, baseUnit, bgAlpha);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   let curY = cardY + pillPadY;
