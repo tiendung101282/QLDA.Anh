@@ -1825,6 +1825,7 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
 .mini-bottom-corners i { width: 11px; height: 6px; border-radius: 2px; bottom: 2px; }
 .mini-bottom-corners i:nth-child(1) { left: 2px; }
 .mini-bottom-corners i:nth-child(2) { right: 2px; }
+.mini-bottom-left i { width: 15px; height: 9px; border-radius: 2px; bottom: 2px; left: 2px; }
 .stamp-size-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1846,6 +1847,103 @@ textarea#input-project-notes:focus { border-color: var(--primary); }
   border-color: var(--primary);
   background: #eff6ff;
   color: var(--primary-dark);
+}
+
+/* Save / Send Media Modal */
+.save-media-scope {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--navy);
+  background: #f1f5f9;
+  padding: 8px 10px;
+  border-radius: 9px;
+}
+.save-mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.save-mode-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 12px;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.save-mode-btn.active {
+  border-color: var(--primary);
+  background: #eff6ff;
+}
+.save-mode-ico {
+  font-size: 22px;
+  flex-shrink: 0;
+  width: 30px;
+  text-align: center;
+}
+.save-mode-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.save-mode-text strong {
+  font-size: 14px;
+  color: #0f172a;
+}
+.save-mode-text small {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.3;
+}
+.save-mode-btn.active .save-mode-text strong {
+  color: var(--primary-dark);
+}
+.save-sub-box {
+  margin-top: 10px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+.save-sub-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  margin-bottom: 6px;
+}
+.save-sub-hint {
+  margin: 7px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.zalo-variant-btn {
+  flex: 1;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: var(--text);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.zalo-variant-btn.active {
+  border-color: var(--primary);
+  background: #eff6ff;
+  color: var(--primary-dark);
+}
+.save-batch-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .backup-box {
   margin-top: 12px;

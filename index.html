@@ -121,6 +121,7 @@
               <button class="pill" data-filter="video">Video <span id="count-vid">0</span></button>
             </div>
             <div class="media-toolbar-right">
+              <button id="btn-save-all-media" class="chip-btn active" type="button">📲 Lưu / Gửi</button>
               <button id="btn-toggle-reorder" class="chip-btn" type="button">⇅ Sắp xếp</button>
               <button id="btn-toggle-select" class="chip-btn" type="button">Chọn nhiều</button>
             </div>
@@ -139,8 +140,7 @@
               <button id="btn-select-all" type="button" class="chip-btn">Chọn tất cả</button>
             </div>
             <div class="selection-actions">
-              <button id="btn-batch-save-iphone" class="btn btn-sm btn-primary">Lưu bản gốc</button>
-              <button id="btn-batch-save-stamped" class="btn btn-sm btn-accent">Tải ảnh có thông tin</button>
+              <button id="btn-batch-save-media" class="btn btn-sm btn-primary">📲 Lưu / Gửi đã chọn</button>
               <button id="btn-batch-pdf" class="btn btn-sm btn-secondary">Xuất báo cáo</button>
               <button id="btn-batch-delete" class="btn btn-sm btn-danger">Xóa</button>
             </div>
@@ -481,14 +481,6 @@
           <button id="btn-viewer-rotate-left" class="btn btn-sm btn-secondary" type="button">↺ Xoay trái 90°</button>
           <button id="btn-viewer-rotate-right" class="btn btn-sm btn-secondary" type="button">↻ Xoay phải 90°</button>
         </div>
-        <div class="viewer-actions">
-          <button id="btn-viewer-save-iphone" class="btn btn-primary btn-block" type="button">
-            📲 Lưu bản gốc vào Ảnh iPhone (ảnh sạch, không chữ)
-          </button>
-          <button id="btn-viewer-save-stamped" class="btn btn-accent btn-block" type="button">
-            🏷️ Tải ảnh có dán sẵn thông tin (Kiểu 3)
-          </button>
-        </div>
       </div>
     </div>
   </div>
@@ -552,6 +544,75 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: SAVE / SHARE MEDIA ==================== -->
+  <div id="modal-save-media" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="modal-save-media"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Lưu / Gửi ảnh về máy</h3>
+        <button class="close-btn" data-close="modal-save-media" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="save-media-scope" class="save-media-scope"></p>
+
+        <div class="save-mode-list" role="radiogroup" aria-label="Chọn chế độ lưu ảnh">
+          <button type="button" class="save-mode-btn active" data-save-mode="stamped">
+            <span class="save-mode-ico">🏷️</span>
+            <span class="save-mode-text">
+              <strong>Ảnh gắn thông tin</strong>
+              <small>Lưu về iPhone / Android có sẵn tên dự án, địa điểm, GPS, ngày</small>
+            </span>
+          </button>
+          <button type="button" class="save-mode-btn" data-save-mode="clean">
+            <span class="save-mode-ico">✨</span>
+            <span class="save-mode-text">
+              <strong>Ảnh sạch (bản gốc)</strong>
+              <small>Lưu về thư viện ảnh như ảnh chụp thường, không dính chữ</small>
+            </span>
+          </button>
+          <button type="button" class="save-mode-btn" data-save-mode="zalo">
+            <span class="save-mode-ico">💬</span>
+            <span class="save-mode-text">
+              <strong>Gửi ảnh qua Zalo</strong>
+              <small>Chuẩn bị ảnh &amp; mở bảng chia sẻ để chọn gửi thẳng qua Zalo</small>
+            </span>
+          </button>
+        </div>
+
+        <div id="save-zalo-options" class="save-sub-box hidden">
+          <span class="save-sub-label">Chọn loại ảnh gửi qua Zalo:</span>
+          <div class="format-pills" role="radiogroup" aria-label="Loại ảnh gửi Zalo">
+            <button type="button" class="zalo-variant-btn active" data-zalo-variant="stamped">🏷️ Có gắn thông tin</button>
+            <button type="button" class="zalo-variant-btn" data-zalo-variant="clean">✨ Ảnh sạch (gốc)</button>
+          </div>
+          <p class="save-sub-hint">Khi hiện bảng chia sẻ của điện thoại, chạm biểu tượng <strong>Zalo</strong> để gửi.</p>
+        </div>
+
+        <div id="save-clean-video-row" class="save-sub-box hidden">
+          <label class="check-row" style="padding: 2px 0;">
+            <input id="save-opt-include-video" type="checkbox" />
+            <span id="save-opt-video-label">Kèm theo video gốc trong dự án</span>
+          </label>
+        </div>
+
+        <div id="save-media-progress-wrap" class="progress-wrap hidden">
+          <div class="progress-bar"><div id="save-media-progress-fill" class="progress-fill"></div></div>
+          <p id="save-media-progress-text" class="progress-text">Đang chuẩn bị ảnh...</p>
+        </div>
+
+        <div id="save-media-result-box" class="pdf-result hidden" style="margin-top: 12px;">
+          <p id="save-media-result-msg">✅ Đã chuẩn bị xong!</p>
+          <div id="save-media-result-actions" class="save-batch-actions"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" data-close="modal-save-media">Đóng</button>
+          <button id="btn-prepare-save-media" type="button" class="btn btn-primary">Chuẩn bị ảnh</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: HELP & SETTINGS ==================== -->
   <div id="modal-help" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="modal-help"></div>
@@ -604,6 +665,10 @@
                 <span class="stamp-mini-icon mini-bottom-corners" aria-hidden="true"><i></i><i></i></span>
                 <span class="stamp-btn-text"><strong>Kiểu 5</strong><small>2 góc dưới</small></span>
               </button>
+              <button type="button" class="stamp-layout-btn" data-stamp-layout="bottom-left">
+                <span class="stamp-mini-icon mini-bottom-left" aria-hidden="true"><i></i></span>
+                <span class="stamp-btn-text"><strong>Kiểu 6</strong><small>Chỉ góc dưới trái</small></span>
+              </button>
             </div>
           </div>
 
@@ -636,6 +701,13 @@
           </div>
           <input id="input-restore-json" type="file" accept=".json,application/json" class="sr-only" />
           <p id="backup-status" class="backup-status hidden"></p>
+          <div id="backup-result-box" class="pdf-result hidden" style="margin-top: 10px;">
+            <p id="backup-result-msg">✅ File sao lưu đã sẵn sàng!</p>
+            <div class="pdf-result-actions">
+              <a id="btn-download-backup" class="btn btn-primary" download="sao-luu-hien-truong.json">⬇️ Tải xuống (.json)</a>
+              <button id="btn-share-backup" type="button" class="btn btn-secondary">Chia sẻ / Lưu vào Tệp</button>
+            </div>
+          </div>
         </div>
 
         <div class="guide-box">

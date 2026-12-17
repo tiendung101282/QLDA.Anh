@@ -64,6 +64,12 @@ const state = {
   pdfFile: null,
   pdfSubsetIds: null,
   exportFormat: 'pdf',
+  saveMode: 'stamped',
+  saveZaloVariant: 'stamped',
+  saveSubsetIds: null,
+  bulkSaveFiles: [],
+  backupFile: null,
+  backupBlobUrl: null,
   settings: {
     autoSharePhoto: false,
     autoGeocode: true,
@@ -737,6 +743,7 @@ function renderMediaGrid() {
   $('count-img').textContent = imgCount;
   $('count-vid').textContent = vidCount;
   $('cap-media-count').textContent = all.length;
+  $('btn-save-all-media').classList.toggle('hidden', all.length === 0);
 
   const filtered = getFilteredMedia();
 
@@ -853,6 +860,24 @@ function renderMediaGrid() {
 }
 
 // ==================== SAVE / SHARE CLEAN & STAMPED FILES ====================
+async function downloadFilesSequentially(files, toastMsg) {
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const url = URL.createObjectURL(f);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = f.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    if (i < files.length - 1) {
+      await new Promise((r) => setTimeout(r, 140));
+    }
+  }
+  if (toastMsg) showToast(toastMsg);
+}
+
 async function shareOrDownloadFiles(files, shareTitle, shareToast, fallbackToast) {
   if (!files || files.length === 0) return false;
   if (navigator.canShare && navigator.canShare({ files })) {
@@ -866,18 +891,7 @@ async function shareOrDownloadFiles(files, shareTitle, shareToast, fallbackToast
     }
   }
 
-  for (let i = 0; i < files.length; i++) {
-    const f = files[i];
-    const url = URL.createObjectURL(f);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = f.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-  }
-  showToast(fallbackToast);
+  await downloadFilesSequentially(files, fallbackToast);
   return true;
 }
 
@@ -896,45 +910,224 @@ async function shareCleanMediaItems(items) {
   );
 }
 
-async function shareStampedPhotoItems(items) {
-  const images = (items || []).filter((m) => m.type === 'image');
-  if (images.length === 0) {
-    showToast('Chỉ hỗ trợ dán thông tin lên Ảnh (không áp dụng cho Video)');
-    return;
-  }
-  showToast('Đang đóng dấu thông tin lên ảnh...');
-  const stampOpts = {
-    layout: state.settings.stampLayout,
-    size: state.settings.stampSize
-  };
-  const files = [];
-  for (const item of images) {
-    files.push(await createStampedPhotoFile(item, state.currentProject, stampOpts));
-  }
-  return shareOrDownloadFiles(
-    files,
-    'Tải ảnh có dán sẵn thông tin',
-    'Đã mở bảng Lưu / Chia sẻ ảnh có thông tin',
-    'Đã tải ảnh có dán thông tin xuống thiết bị'
+// ==================== SAVE / SEND PROJECT MEDIA MODAL ====================
+function syncSaveMediaModeUI() {
+  qsa('.save-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.saveMode === state.saveMode);
+  });
+  qsa('.zalo-variant-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.zaloVariant === state.saveZaloVariant);
+  });
+  $('save-zalo-options').classList.toggle('hidden', state.saveMode !== 'zalo');
+
+  const targetItems = state.saveSubsetIds
+    ? state.currentMedia.filter((m) => state.saveSubsetIds.includes(m.id))
+    : state.currentMedia;
+  const videoCount = targetItems.filter((m) => m.type === 'video').length;
+  $('save-clean-video-row').classList.toggle(
+    'hidden',
+    state.saveMode !== 'clean' || videoCount === 0
   );
+
+  const btn = $('btn-prepare-save-media');
+  if (state.saveMode === 'zalo') btn.textContent = 'Chuẩn bị gửi Zalo';
+  else if (state.saveMode === 'clean') btn.textContent = 'Chuẩn bị ảnh sạch';
+  else btn.textContent = 'Chuẩn bị ảnh gắn thông tin';
+
+  $('save-media-result-box').classList.add('hidden');
+  $('save-media-progress-wrap').classList.add('hidden');
 }
 
-$('btn-batch-save-iphone').addEventListener('click', async () => {
+function openSaveMediaModal(subsetIds = null) {
+  const targetItems = subsetIds
+    ? state.currentMedia.filter((m) => subsetIds.includes(m.id))
+    : state.currentMedia;
+
+  if (!targetItems || targetItems.length === 0) {
+    showToast('Chưa có ảnh hoặc video nào để lưu');
+    return;
+  }
+
+  const imagesCount = targetItems.filter((m) => m.type === 'image').length;
+  const videosCount = targetItems.filter((m) => m.type === 'video').length;
+
+  state.saveSubsetIds = subsetIds;
+  state.bulkSaveFiles = [];
+
+  const projName = state.currentProject?.name || 'Dự án';
+  const scopePrefix = subsetIds ? `Đã chọn ${targetItems.length} mục` : `Toàn bộ dự án ${projName}`;
+  const detail = `${imagesCount} ảnh${videosCount > 0 ? ` • ${videosCount} video` : ''}`;
+  $('save-media-scope').textContent = `${scopePrefix} (${detail})`;
+
+  $('save-opt-video-label').textContent = `Kèm theo ${videosCount} video gốc`;
+  $('save-opt-include-video').checked = imagesCount === 0 && videosCount > 0;
+
+  if (imagesCount === 0 && videosCount > 0) {
+    state.saveMode = 'clean';
+  }
+  syncSaveMediaModeUI();
+  openModal('modal-save-media');
+}
+
+qsa('.save-mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.saveMode;
+    if (!mode) return;
+    state.saveMode = mode;
+    syncSaveMediaModeUI();
+  });
+});
+
+qsa('.zalo-variant-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const variant = btn.dataset.zaloVariant;
+    if (!variant) return;
+    state.saveZaloVariant = variant;
+    syncSaveMediaModeUI();
+  });
+});
+
+$('btn-save-all-media').addEventListener('click', () => openSaveMediaModal(null));
+
+$('btn-batch-save-media').addEventListener('click', () => {
   const selected = state.currentMedia.filter((m) => state.selectedIds.has(m.id));
   if (selected.length === 0) {
     showToast('Hãy chọn ít nhất 1 ảnh/video');
     return;
   }
-  await shareCleanMediaItems(selected);
+  openSaveMediaModal(selected.map((m) => m.id));
 });
 
-$('btn-batch-save-stamped').addEventListener('click', async () => {
-  const selected = state.currentMedia.filter((m) => state.selectedIds.has(m.id));
-  if (selected.length === 0) {
-    showToast('Hãy chọn ít nhất 1 ảnh');
+$('btn-prepare-save-media').addEventListener('click', async () => {
+  if (!state.currentProject) return;
+
+  const targetItems = state.saveSubsetIds
+    ? state.currentMedia.filter((m) => state.saveSubsetIds.includes(m.id))
+    : state.currentMedia;
+
+  const isZalo = state.saveMode === 'zalo';
+  const useStamped =
+    state.saveMode === 'stamped' || (isZalo && state.saveZaloVariant === 'stamped');
+  const includeVideos =
+    state.saveMode === 'clean' && $('save-opt-include-video').checked;
+
+  const itemsToExport = targetItems.filter((m) =>
+    m.type === 'image' ? true : includeVideos && m.type === 'video'
+  );
+
+  if (itemsToExport.length === 0) {
+    showToast(
+      useStamped
+        ? 'Không có ảnh nào (chế độ gắn thông tin chỉ áp dụng cho Ảnh)'
+        : 'Không có ảnh/video nào phù hợp'
+    );
     return;
   }
-  await shareStampedPhotoItems(selected);
+
+  const prepBtn = $('btn-prepare-save-media');
+  prepBtn.disabled = true;
+  $('save-media-progress-wrap').classList.remove('hidden');
+  $('save-media-result-box').classList.add('hidden');
+  $('save-media-progress-fill').style.width = '5%';
+  $('save-media-progress-text').textContent = `Đang chuẩn bị 0/${itemsToExport.length}...`;
+
+  try {
+    const stampOpts = {
+      layout: state.settings.stampLayout,
+      size: state.settings.stampSize
+    };
+    const exportOpts = isZalo ? { maxDim: 2048, quality: 0.88 } : { maxDim: 3200, quality: 0.92 };
+    const files = [];
+
+    for (let i = 0; i < itemsToExport.length; i++) {
+      const item = itemsToExport[i];
+      if (useStamped && item.type === 'image') {
+        files.push(await createStampedPhotoFile(item, state.currentProject, stampOpts, exportOpts));
+      } else {
+        const ext = item.type === 'video' ? (item.mimeType?.includes('webm') ? 'webm' : 'mp4') : 'jpg';
+        const base = (item.fileName || `hien-truong-${i + 1}.${ext}`).replace(/\.[^.]+$/, '');
+        const cleanName = `${base}.${ext}`;
+        const mime = item.mimeType || (item.type === 'video' ? 'video/mp4' : 'image/jpeg');
+        files.push(new File([item.blob], cleanName, { type: mime }));
+      }
+      const pct = Math.round(((i + 1) / itemsToExport.length) * 100);
+      $('save-media-progress-fill').style.width = `${pct}%`;
+      $('save-media-progress-text').textContent = `Đang xử lý ${i + 1}/${itemsToExport.length}...`;
+    }
+
+    state.bulkSaveFiles = files;
+
+    const actionsEl = $('save-media-result-actions');
+    actionsEl.innerHTML = '';
+
+    const chunkSize = isZalo ? 9 : 10;
+    const canShareBatch = Boolean(
+      navigator.canShare && navigator.canShare({ files: files.slice(0, 1) })
+    );
+
+    if (canShareBatch) {
+      const totalChunks = Math.ceil(files.length / chunkSize);
+      for (let c = 0; c < totalChunks; c++) {
+        const start = c * chunkSize;
+        const chunk = files.slice(start, start + chunkSize);
+        const end = start + chunk.length;
+
+        const shareBtn = document.createElement('button');
+        shareBtn.type = 'button';
+        shareBtn.className = 'btn btn-primary btn-block';
+
+        const baseLabel = isZalo
+          ? totalChunks > 1
+            ? `💬 Gửi Zalo phần ${c + 1}/${totalChunks} (Ảnh ${start + 1}–${end})`
+            : `💬 Mở bảng chia sẻ → Chọn Zalo (${files.length} ảnh)`
+          : totalChunks > 1
+            ? `📲 Lưu về Ảnh phần ${c + 1}/${totalChunks} (${start + 1}–${end})`
+            : `📲 Lưu vào Ảnh iPhone / Android (${files.length} mục)`;
+
+        shareBtn.textContent = baseLabel;
+        shareBtn.addEventListener('click', async () => {
+          try {
+            await navigator.share({
+              files: chunk,
+              title: isZalo
+                ? `Gửi ảnh dự án ${state.currentProject?.name || ''}`
+                : `Ảnh dự án ${state.currentProject?.name || ''}`
+            });
+            shareBtn.textContent = `✓ Đã mở gửi (${start + 1}–${end})`;
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            showToast('Thiết bị không chia sẻ nhiều file một lúc — hãy dùng nút Tải xuống bên dưới');
+          }
+        });
+        actionsEl.appendChild(shareBtn);
+      }
+    }
+
+    const dlBtn = document.createElement('button');
+    dlBtn.type = 'button';
+    dlBtn.className = canShareBatch ? 'btn btn-secondary btn-block' : 'btn btn-primary btn-block';
+    dlBtn.textContent = `⬇️ Tải trực tiếp về máy (${files.length} file)`;
+    dlBtn.addEventListener('click', async () => {
+      dlBtn.disabled = true;
+      await downloadFilesSequentially(
+        files,
+        isZalo
+          ? `Đã tải ${files.length} ảnh về máy — mở Zalo để gửi`
+          : `Đã tải ${files.length} file về thiết bị`
+      );
+      dlBtn.disabled = false;
+    });
+    actionsEl.appendChild(dlBtn);
+
+    $('save-media-result-msg').textContent = isZalo
+      ? `✅ Đã chuẩn bị ${files.length} ảnh! Bấm nút bên dưới để gửi qua Zalo:`
+      : `✅ Đã chuẩn bị xong ${files.length} mục! Bấm nút bên dưới để lưu về máy:`;
+    $('save-media-result-box').classList.remove('hidden');
+  } catch (err) {
+    showToast(err.message || 'Lỗi khi chuẩn bị ảnh');
+  } finally {
+    prepBtn.disabled = false;
+  }
 });
 
 $('btn-select-all').addEventListener('click', () => {
@@ -1501,7 +1694,6 @@ function showViewerAtIndex(idx) {
   resetViewerZoom(false);
 
   const imgEl = $('viewer-img');
-  const stampedBtn = $('btn-viewer-save-stamped');
   const rotateRow = $('viewer-rotate-row');
   $('viewer-counter').textContent = `${clamped + 1} / ${list.length}`;
 
@@ -1511,14 +1703,12 @@ function showViewerAtIndex(idx) {
     vidEl.classList.remove('hidden');
     if (state.activeViewerUrl) vidEl.src = state.activeViewerUrl;
     $('viewer-type-badge').textContent = 'VIDEO';
-    stampedBtn.classList.add('hidden');
     rotateRow.classList.add('hidden');
   } else {
     vidEl.classList.add('hidden');
     imgEl.classList.remove('hidden');
     imgEl.src = state.activeViewerUrl || item.thumbDataUrl || '';
     $('viewer-type-badge').textContent = 'ẢNH';
-    stampedBtn.classList.remove('hidden');
     rotateRow.classList.remove('hidden');
   }
 
@@ -1816,16 +2006,6 @@ $('btn-viewer-save-note').addEventListener('click', async () => {
   };
   await saveMediaNote(state.currentProject.id, state.activeViewerItem.id, noteText);
   showToast('Đã lưu ghi chú ảnh');
-});
-
-$('btn-viewer-save-iphone').addEventListener('click', async () => {
-  if (!state.activeViewerItem) return;
-  await shareCleanMediaItems([state.activeViewerItem]);
-});
-
-$('btn-viewer-save-stamped').addEventListener('click', async () => {
-  if (!state.activeViewerItem) return;
-  await shareStampedPhotoItems([state.activeViewerItem]);
 });
 
 $('btn-viewer-delete').addEventListener('click', async () => {
@@ -2279,6 +2459,7 @@ function setBackupStatus(msg, isError = false) {
 $('btn-backup-json').addEventListener('click', async () => {
   const btn = $('btn-backup-json');
   btn.disabled = true;
+  $('backup-result-box').classList.add('hidden');
   setBackupStatus('Đang chuẩn bị dữ liệu sao lưu...');
   try {
     await flushPendingProjectEdits();
@@ -2288,19 +2469,45 @@ $('btn-backup-json').addEventListener('click', async () => {
       getAllSettings()
     ]);
     const backupFile = await createBackupFile(projects, media, settings, (msg) => setBackupStatus(msg));
-    await shareOrDownloadFiles(
-      [backupFile],
-      'Sao lưu dữ liệu Hiện Trường (.json)',
-      `Đã tạo file sao lưu (${projects.length} dự án, ${media.length} ảnh/video)`,
-      `Đã tải file sao lưu (${projects.length} dự án, ${media.length} ảnh/video)`
-    );
-    setBackupStatus(`✅ Đã sao lưu ${projects.length} dự án và ${media.length} ảnh/video.`);
+
+    state.backupFile = backupFile;
+    if (state.backupBlobUrl) URL.revokeObjectURL(state.backupBlobUrl);
+    // Use application/octet-stream for <a download> so Safari always prompts file download instead of displaying JSON text
+    const dlBlob = new Blob([backupFile], { type: 'application/octet-stream' });
+    state.backupBlobUrl = URL.createObjectURL(dlBlob);
+
+    const dlLink = $('btn-download-backup');
+    dlLink.href = state.backupBlobUrl;
+    dlLink.download = backupFile.name;
+
+    $('backup-result-msg').textContent = `✅ Đã tạo file sao lưu (${projects.length} dự án, ${media.length} ảnh/video). Bấm nút bên dưới để lưu về máy:`;
+    $('backup-result-box').classList.remove('hidden');
+    setBackupStatus('');
+    $('backup-result-box').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    showToast('File sao lưu .json đã sẵn sàng!');
   } catch (err) {
     setBackupStatus(err.message || 'Lỗi khi sao lưu dữ liệu.', true);
     showToast('Sao lưu thất bại');
   } finally {
     btn.disabled = false;
   }
+});
+
+$('btn-share-backup').addEventListener('click', async () => {
+  if (!state.backupFile) return;
+  if (navigator.canShare && navigator.canShare({ files: [state.backupFile] })) {
+    try {
+      await navigator.share({
+        files: [state.backupFile],
+        title: 'Sao lưu dữ liệu Chụp ảnh hiện trường (.json)'
+      });
+      showToast('Đã mở bảng chia sẻ / Lưu vào Tệp');
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  $('btn-download-backup').click();
 });
 
 $('btn-restore-json').addEventListener('click', () => {

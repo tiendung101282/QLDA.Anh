@@ -35,6 +35,12 @@ export const STAMP_LAYOUTS = [
     label: 'Kiểu 5: 2 góc dưới',
     shortLabel: '2 góc dưới',
     desc: 'Đặt 2 thẻ nhỏ ở 2 góc dưới — giữ thoáng toàn bộ nửa trên và cạnh đáy chính giữa.'
+  },
+  {
+    id: 'bottom-left',
+    label: 'Kiểu 6: Chỉ góc dưới trái',
+    shortLabel: 'Góc dưới trái',
+    desc: 'Gom gọn toàn bộ thông tin vào 1 hộp nhỏ ở góc dưới bên trái — giữ trống phần trên, bên phải và vùng giữa ảnh.'
   }
 ];
 
@@ -197,6 +203,15 @@ export function drawPhotoOverlay(ctx, item, project, dx, dy, drawW, drawH, stamp
     });
   } else if (layout === 'bottom-corners') {
     drawBottomCornersLayout(ctx, data, dx, dy, drawW, drawH, {
+      baseUnit,
+      fontPrimary,
+      fontSecondary,
+      padX,
+      padY,
+      lineGap
+    });
+  } else if (layout === 'bottom-left') {
+    drawBottomLeftLayout(ctx, data, dx, dy, drawW, drawH, {
       baseUnit,
       fontPrimary,
       fontSecondary,
@@ -529,6 +544,65 @@ function drawBottomCornersLayout(ctx, data, dx, dy, drawW, drawH, m) {
   ctx.fillText(brLine2, dx + drawW - margin - pillPadX, row2Y);
 }
 
+function drawBottomLeftLayout(ctx, data, dx, dy, drawW, drawH, m) {
+  const { baseUnit, fontPrimary, fontSecondary, lineGap } = m;
+  const margin = Math.max(5, Math.round(baseUnit * 0.72));
+  const pillPadX = Math.max(6, Math.round(baseUnit * 0.85));
+  const pillPadY = Math.max(4.5, Math.round(baseUnit * 0.62));
+  const radius = Math.max(5, Math.round(baseUnit * 0.52));
+  const availW = Math.max(60, drawW - margin * 2);
+  const maxContentW = Math.max(50, Math.round(availW * 0.68) - pillPadX * 2);
+
+  const lines = [];
+  ctx.font = `700 ${fontPrimary}px ${FONT_SANS}`;
+  const l1 = truncateText(ctx, `📌 ${data.projName}`, maxContentW);
+  lines.push({ text: l1, font: `700 ${fontPrimary}px ${FONT_SANS}`, color: '#7dd3fc', size: fontPrimary });
+
+  ctx.font = `500 ${fontSecondary}px ${FONT_SANS}`;
+  const l2 = truncateText(ctx, data.addrLine, maxContentW);
+  lines.push({ text: l2, font: `500 ${fontSecondary}px ${FONT_SANS}`, color: '#f8fafc', size: fontSecondary });
+
+  ctx.font = `600 ${fontSecondary}px ${FONT_MONO}`;
+  const l3 = truncateText(ctx, data.coordsLine, maxContentW);
+  lines.push({ text: l3, font: `600 ${fontSecondary}px ${FONT_MONO}`, color: '#86efac', size: fontSecondary });
+
+  const dateStr = `📅 ${data.dateLine}`;
+  const dateNoteStr = data.note ? `${dateStr}  •  📝 ${data.note}` : dateStr;
+  ctx.font = `500 ${fontSecondary}px ${FONT_SANS}`;
+  const l4 = truncateText(ctx, dateNoteStr, maxContentW);
+  lines.push({ text: l4, font: `500 ${fontSecondary}px ${FONT_SANS}`, color: data.note ? '#fde68a' : '#e2e8f0', size: fontSecondary });
+
+  let maxLineW = 0;
+  let totalTextH = 0;
+  for (let i = 0; i < lines.length; i++) {
+    ctx.font = lines[i].font;
+    const w = ctx.measureText(lines[i].text).width;
+    if (w > maxLineW) maxLineW = w;
+    totalTextH += lines[i].size + (i > 0 ? lineGap : 0);
+  }
+
+  const cardW = Math.min(availW, Math.round(maxLineW + pillPadX * 2));
+  const cardH = Math.round(pillPadY * 2 + totalTextH + baseUnit * 0.16);
+  const cardX = dx + margin;
+  const cardY = dy + drawH - margin - cardH;
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+  drawRoundedPill(ctx, cardX, cardY, cardW, cardH, radius);
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  let curY = cardY + pillPadY;
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    curY += ln.size * 0.88;
+    ctx.font = ln.font;
+    ctx.fillStyle = ln.color;
+    ctx.fillText(ln.text, cardX + pillPadX, curY);
+    curY += ln.size * 0.12 + lineGap;
+  }
+}
+
 /**
  * Backward-compatible wrapper preserved for existing imports.
  */
@@ -665,7 +739,7 @@ export function renderStampPreviewCanvas(canvas, stampOptions = {}) {
 /**
  * Render a standalone full-resolution JPEG File with selected metadata overlay stamped onto the photo.
  */
-export async function createStampedPhotoFile(item, project, stampOptions = {}) {
+export async function createStampedPhotoFile(item, project, stampOptions = {}, exportOptions = {}) {
   if (!item || item.type !== 'image' || !item.blob) {
     throw new Error('Chỉ hỗ trợ xuất ảnh có dán thông tin.');
   }
@@ -680,7 +754,8 @@ export async function createStampedPhotoFile(item, project, stampOptions = {}) {
     });
 
     // Cap extreme megapixels slightly if needed for iOS Safari canvas limits (max ~4096px)
-    const maxDim = 3200;
+    const maxDim = exportOptions.maxDim || 3200;
+    const quality = exportOptions.quality || 0.92;
     const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
     const w = Math.max(1, Math.round(img.width * scale));
     const h = Math.max(1, Math.round(img.height * scale));
@@ -693,7 +768,7 @@ export async function createStampedPhotoFile(item, project, stampOptions = {}) {
 
     drawPhotoOverlay(ctx, item, project, 0, 0, w, h, stampOptions);
 
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
     canvas.width = 1;
     canvas.height = 1;
 
