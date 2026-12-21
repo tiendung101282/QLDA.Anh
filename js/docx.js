@@ -167,7 +167,7 @@ function loadImage(src) {
   });
 }
 
-async function renderStampedJpegBytes(item, project, stampOpts = {}) {
+async function renderStampedJpegBytes(item, project, stampOpts = {}, includePhotoInfo = true) {
   let img = null;
   let objectUrl = null;
   try {
@@ -196,7 +196,9 @@ async function renderStampedJpegBytes(item, project, stampOpts = {}) {
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(img, 0, 0, w, h);
-    drawPhotoOverlay(ctx, item, project, 0, 0, w, h, stampOpts);
+    if (includePhotoInfo) {
+      drawPhotoOverlay(ctx, item, project, 0, 0, w, h, stampOpts);
+    }
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
     canvas.width = 1;
@@ -236,6 +238,7 @@ export async function generateProjectDocx(project, mediaItems, options = {}, onP
   const {
     includeCover = true,
     includeSketch = true,
+    includePhotoInfo = true,
     photosPerPage = 1,
     stampLayout = 'bottom-bar',
     stampSize = 'medium',
@@ -337,7 +340,7 @@ export async function generateProjectDocx(project, mediaItems, options = {}, onP
             spaceAfter: 30
           });
           try {
-            const { bytes, width, height } = await renderStampedJpegBytes(item, project, stampOpts);
+            const { bytes, width, height } = await renderStampedJpegBytes(item, project, stampOpts, includePhotoInfo);
             const ref = registerImage(bytes, 'jpg', 'image/jpeg');
             const { cx, cy } = fitEmu(width, height, maxW, maxH);
             inner += wDrawingParagraph(ref.rId, ref.docPrId, ref.fileName, cx, cy, 40);
@@ -383,7 +386,7 @@ export async function generateProjectDocx(project, mediaItems, options = {}, onP
       );
 
       try {
-        const { bytes, width, height } = await renderStampedJpegBytes(item, project, stampOpts);
+        const { bytes, width, height } = await renderStampedJpegBytes(item, project, stampOpts, includePhotoInfo);
         const ref = registerImage(bytes, 'jpg', 'image/jpeg');
         const maxH = photosPerPage === 2 ? 10.6 : 22.5;
         const { cx, cy } = fitEmu(width, height, 16.6, maxH);

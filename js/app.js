@@ -2383,6 +2383,7 @@ $('btn-generate-pdf').addEventListener('click', async () => {
     const opts = {
       includeCover: $('pdf-opt-cover').checked,
       includeSketch: $('pdf-opt-sketch').checked,
+      includePhotoInfo: $('pdf-opt-photo-info').checked,
       photosPerPage: Number($('pdf-opt-layout').value) || 1,
       stampLayout: state.settings.stampLayout,
       stampSize: state.settings.stampSize,

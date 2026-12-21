@@ -250,6 +250,7 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
   const {
     includeCover = true,
     includeSketch = true,
+    includePhotoInfo = true,
     photosPerPage = 1,
     stampLayout = 'bottom-bar',
     stampSize = 'medium',
@@ -415,7 +416,9 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
           const img = await loadMediaImage(item);
           if (img) {
             const rect = drawFitImage(ctx, img, imgBoxX, imgBoxY, imgBoxW, imgBoxH);
-            drawPhotoOverlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH, stampOpts);
+            if (includePhotoInfo) {
+              drawPhotoOverlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH, stampOpts);
+            }
             ctx.strokeStyle = '#cbd5e1';
             ctx.lineWidth = 2;
             ctx.strokeRect(rect.dx, rect.dy, rect.drawW, rect.drawH);
@@ -455,7 +458,9 @@ export async function generateProjectPdf(project, mediaItems, options = {}, onPr
         const img = await loadMediaImage(item);
         if (img) {
           const rect = drawFitImage(ctx, img, imgX, imgY, imgW, imgH);
-          drawPhotoOverlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH, stampOpts);
+          if (includePhotoInfo) {
+            drawPhotoOverlay(ctx, item, project, rect.dx, rect.dy, rect.drawW, rect.drawH, stampOpts);
+          }
           ctx.strokeStyle = '#cbd5e1';
           ctx.lineWidth = 2;
           ctx.strokeRect(rect.dx, rect.dy, rect.drawW, rect.drawH);
