@@ -74,6 +74,9 @@ export class SketchPad {
       }
     }
     this.tool = toolName;
+    if (this.canvas) {
+      this.canvas.style.cursor = toolName === 'pan' ? 'grab' : 'crosshair';
+    }
   }
 
   _snapAngleDeg(rawDeg) {
@@ -178,21 +181,29 @@ export class SketchPad {
 
   _clampPan() {
     if (!this.viewportEl || this.sheetW <= 0) return;
-    if (this.zoom <= 1.001) {
-      this.panX = 0;
-      this.panY = 0;
-      return;
-    }
     const vw = this.viewportEl.clientWidth;
     const vh = this.viewportEl.clientHeight;
     const scaledW = this.sheetW * this.zoom;
     const scaledH = this.sheetH * this.zoom;
     const margin = 48;
 
-    const minX = vw - this.baseOffsetX - scaledW - margin;
-    const maxX = -this.baseOffsetX + margin;
-    const minY = vh - this.baseOffsetY - scaledH - margin;
-    const maxY = -this.baseOffsetY + margin;
+    const minX =
+      scaledW > vw
+        ? vw - this.baseOffsetX - scaledW - margin
+        : -scaledW * 0.55 - this.baseOffsetX;
+    const maxX =
+      scaledW > vw
+        ? -this.baseOffsetX + margin
+        : vw - scaledW * 0.45 - this.baseOffsetX;
+
+    const minY =
+      scaledH > vh
+        ? vh - this.baseOffsetY - scaledH - margin
+        : -scaledH * 0.55 - this.baseOffsetY;
+    const maxY =
+      scaledH > vh
+        ? -this.baseOffsetY + margin
+        : vh - scaledH * 0.45 - this.baseOffsetY;
 
     this.panX = Math.max(Math.min(this.panX, maxX), minX);
     this.panY = Math.max(Math.min(this.panY, maxY), minY);
@@ -319,6 +330,7 @@ export class SketchPad {
       this.isPanning = true;
       this.panLastClientX = e.clientX;
       this.panLastClientY = e.clientY;
+      this.canvas.style.cursor = 'grabbing';
       return;
     }
 
@@ -515,6 +527,7 @@ export class SketchPad {
     if (this.isPanning) {
       if (this.activePointers.size === 0) {
         this.isPanning = false;
+        this.canvas.style.cursor = this.tool === 'pan' ? 'grab' : 'crosshair';
       }
       return;
     }
