@@ -2710,9 +2710,62 @@ async function init() {
   gps.startWatch();
   await loadProjectsView();
 
+  const APP_VERSION = 'v30';
+  if ($('app-version-label')) {
+    $('app-version-label').textContent = `Phiên bản: ${APP_VERSION}`;
+  }
+
+  let swReg = null;
+  $('btn-check-update').addEventListener('click', async () => {
+    const btn = $('btn-check-update');
+    btn.disabled = true;
+    showToast('Đang tải lại phiên bản mới...');
+    try {
+      if (swReg) await swReg.update();
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update()));
+      }
+    } catch (err) {
+      console.warn('Update check warning:', err);
+    }
+    window.location.reload();
+  });
+
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch((err) => {
-      console.warn('SW registration failed:', err);
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let refreshing = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshing) return;
+      const camOpen = !$('modal-live-cam').classList.contains('hidden');
+      if (state.isRecording || camOpen) {
+        showToast('Đã có bản mới — đóng camera để cập nhật', 4000);
+        return;
+      }
+      refreshing = true;
+      showToast('Đã có phiên bản mới, đang làm mới...');
+      setTimeout(() => window.location.reload(), 250);
+    });
+
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        swReg = reg;
+        reg.update().catch(() => {});
+      })
+      .catch((err) => {
+        console.warn('SW registration failed:', err);
+      });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && swReg) {
+        swReg.update().catch(() => {});
+      }
     });
   }
 }
