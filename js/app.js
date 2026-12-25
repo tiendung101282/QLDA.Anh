@@ -2710,9 +2710,9 @@ async function init() {
   gps.startWatch();
   await loadProjectsView();
 
-  const APP_VERSION = 'v30';
+  const APP_VERSION = 'v1';
   if ($('app-version-label')) {
-    $('app-version-label').textContent = `Phiên bản: ${APP_VERSION}`;
+    $('app-version-label').textContent = `Phiên bản ${APP_VERSION}`;
   }
 
   let swReg = null;
